@@ -18,7 +18,7 @@
   }
   function fmt(d) {
     const p = {}; for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: KST, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(d))) p[x.type] = x.value;
-    return `${p.month}.${p.day} ${p.hour}:${p.minute}`;
+    return `${+p.month}.${+p.day} ${p.hour}:${p.minute}`;
   }
   // 연결 토큰이 남아 있어도 실제 수집은 실패할 수 있다. 오류 원문은 화면에 노출하지 않는다.
   function cafe24Issue(message) {
@@ -239,7 +239,10 @@
       due = r.due_set ? r.due_on || null : r.slack_due || due;
       const st = r.done_at ? 'done' : ['doing', 'hold'].includes(r.status) ? r.status : 'wait';
       const first = body.split('\n').map(x => x.trim()).find(Boolean) || '내용 없음';
-      return { id: r.id, title: (f ? first.replace(f[0], '') : first).replace(/\s+/g, ' ').trim() || first, body, due, st, at: r.created_at, done: r.done_at || null, by: r.done_by || null, wait: r.want || null,
+      const title = (f ? first.replace(f[0], '') : first).replace(/\s+/g, ' ').trim() || first;
+      // 목록에는 괄호 속 번호와 부연을 뺀 짧은 제목을 쓴다. 맨 앞 괄호(미정 등)는 상태를 뜻하므로 남기고, 전체 문구는 눌러서 본다.
+      const cutT = title.replace(/(?!^)\s*(\([^()]*\)|\[[^\[\]]*\])/g, x => /\d\s*(원|만|CNY|위안)|[¥₩$]\s*\d/.test(x) ? x : '').replace(/\s+/g, ' ').trim(), short = cutT.length >= 6 ? cutT : title;
+      return { id: r.id, short, title, body, due, st, at: r.created_at, done: r.done_at || null, by: r.done_by || null, wait: r.want || null,
         links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !['done', 'hold'].includes(st) };
     }).sort((a, b) => (a.st === 'hold') - (b.st === 'hold') || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0) || (b.st === 'doing') - (a.st === 'doing') || new Date(b.at) - new Date(a.at));
   }

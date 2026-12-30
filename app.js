@@ -5,11 +5,13 @@ let cover = 30;             // 확보해 둘 재고 기간 (1달)
 const $ = s => document.querySelector(s);
 const e = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
-let sb = null, user = null, m = null, Q = [], FD = M.feed([], [], new Date()), T = [], TR = [], TS = null, touched = 0, info = {}, qi = {}, pend = null, find = '', TX = {};
+let sb = null, user = null, m = null, Q = [], FD = M.feed([], [], new Date()), T = [], TR = [], TS = null, touched = 0, shown = 50, info = {}, qi = {}, pend = null, find = '', TX = {};
 const done = new Set();
 const F = { orders: '전체', claims: '전체', ask: '전체', ch: '전체', todo: '전체', stock: '전체', sales: 14 };
 const V = { today: '오늘', sales: '매출', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소·반품', stock: '재고', china: '중국 구매', todo: '할 일', setup: '설정' };
 const CS = ['접수', '수거 중', '검수', '환불'], GS = ['신청', '구매 완료', '중국 창고 입고', '출고·통관', '국내 배송'], GK = ['신청', '중국 내 배송', '중국 창고 검수', '한국으로 출고', '한국 입고'];
+const ICO = { today: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z', sales: 'M4 17v-6M10 17V3M16 17V8', deposit: 'M3 5h14v10H3zM3 9h14', ask: 'M3 4h14v10H9l-4 3v-3H3z', orders: 'M2 5h10v9H2zM12 8h3l3 3v3h-6M6 16.5a1.5 1.5 0 100-3 1.5 1.5 0 000 3M14.500 16.5a1.500 1.500 0 100-3 1.500 1.500 0 000 3', claims: 'M7 4L3 8l4 4M3 8h9a5 5 0 010 9h-3', stock: 'M10 2.500l7 3.500v8l-7 3.500L3 14V6zM3 6l7 3.500L17 6M10 9.500v8', china: 'M10 18s6-5.300 6-10a6 6 0 10-12 0c0 4.700 6 10 6 10zM10 10a2 2 0 100-4 2 2 0 000 4', todo: 'M3 5l1.500 1.500L7 4M3 13l1.500 1.500L7 12M10 5.500h7M10 13.500h7', setup: 'M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4' };
+const ico = k => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICO[k]}"/></svg>`;
 const cur = () => V[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
 const live = (a, f) => a.filter(x => !done.has(f(x)));
 const nm = p => m.P[p].name;
@@ -24,8 +26,6 @@ const gQ = g => g.gtk ? `${g.sure ? '양품' : '예상 양품'} ${g.q}개` : `${
 const gWarn = g => !g.gtk ? '' : g.late ? (g.step === 3 ? '출고됐지만 입고 미확인' : `예상(${dS(g.due)})보다 늦음`) : g.lost ? 'GTK 목록에서 사라짐' : m.P[g.p].stock == null ? '재고 연결 필요' : '';
 const runT = p => { const r = m.runout(p); if (!r) return ''; if (!r.gap || !r.gap[1]) return ''; return r.gap[0] === r.gap[1] ? `도착 전 약 ${r.gap[1]}일 품절` : `도착 전 ${r.gap[0]}~${r.gap[1]}일 품절`; };
 const outT = p => { const r = m.runout(p); return !r ? num(null) : (m.left(p) <= 0 ? '<span class="hot">품절</span>' : r.n < 1 ? '<span class="hot">오늘</span>' : dS(r.day)) + (runT(p) ? `<small class="hot">${runT(p)}</small>` : ''); };
-const byT = p => { const d = m.orderBy(p, cover, LEAD); return !d ? num(null) : d <= M.dayKey(m.now) ? '<span class="hot">지금</span>' : dS(d); };
-const comeT = p => { const l = m.G.filter(g => g.p === p); if (!l.length) return num(null); const o = l.reduce((s, g) => s + (g.gtk && !g.sure ? g.ordered : 0), 0); return m.incq(p) + (o ? `<small>신청 ${o}</small>` : ''); };
 const gtkBad = () => GT && !GT.ok ? `GTK 수집 실패: ${GT.message || '사유 없음'}${GT.last_ok_at ? ` (${M.fmt(GT.last_ok_at)} 내용)` : ''}` : GT && Date.now() - Date.parse(GT.last_ok_at) > 3 * 864e5 ? `GTK 내역이 ${M.fmt(GT.last_ok_at)} 이후 갱신되지 않았습니다` : '';
 const QSRC = '카페24 Q&A', QDAYS = 30;
 const qOpen = () => LIVE ? Q.filter(q => q.status === 'N').reverse() : live(Q, q => q.id);
@@ -34,19 +34,17 @@ const qNote = () => !LIVE || qi.connected ? '' : qi.last_ok_at
   : '카페24 상품 Q&A 수집 상태를 확인할 수 없습니다.';
 const qSub = q => q.kind ? `${q.kind}문의${q.who ? ', ' + q.who : ''}` : [q.product && '상품 #' + q.product, M.fmt(q.at)].filter(Boolean).join(' · ');
 function qPage() {
-  const range = M.dayKey(+m.now - (QDAYS-1)*864e5) + ' ~ ' + M.dayKey(m.now);
-  const title = top_('고객문의', '카페24 상품 Q&A · 최근 30일 · ' + range + ' (한국 시간)',
-    qi.connected && qi.last_ok_at ? '<span class="sub">마지막 수집 ' + M.fmt(qi.last_ok_at) + '</span>' : '');
+  const title = top_('고객문의', '카페24 상품 Q&A, 최근 ' + QDAYS + '일' + (qi.connected && qi.last_ok_at ? ', ' + M.fmt(qi.last_ok_at) + ' 수집' : ''));
   const note = qNote() ? '<p class="note">' + e(qNote()) + '</p>' : '';
   if (!qi.connected && !Q.length) return title + note;
   const filters = [['전체', Q.length], ...Object.values(M.replyLabels).map(label => [label, Q.filter(q => q.label === label).length])];
   const items = Q.filter(q => F.ask === '전체' || F.ask === q.label);
   const empty = !Q.length ? '최근 30일 동안 등록된 상품 문의가 없습니다.' : '이 상태에 해당하는 문의가 없습니다.';
   return title + note + '<div class="head q-tabs">' + tabs('ask', filters) + '</div>' +
-    table(['답변 상태','문의 번호','상품 번호','작성 시각','공개 여부'], items.map(q => [
-      `<span class="q-status q-${q.status}">${q.label}</span>`, open_(q.id, '#' + q.no),
-      q.product ? '#' + e(q.product) : '–', M.fmt(q.at), q.secret ? '비공개' : '공개'
-    ]), empty) + '<p class="note">카페24 상품 Q&A에 등록된 원글만 표시합니다. 다른 채널은 따로 집계하지 않습니다. 제목과 본문은 카페24 관리자에서 확인해 주세요.</p>';
+    table(['상태', '문의', '상품 번호', '#작성'], items.map(q => [
+      `<span class="q-status q-${q.status}">${q.label}</span>`, open_(q.id, '#' + q.no) + (q.secret ? ' <span class="sub">비공개</span>' : ''),
+      q.product ? '#' + e(q.product) : '-', M.fmt(q.at)
+    ]), empty) + '<p class="sub note">제목과 본문은 카페24 관리자에서 확인해 주세요.</p>';
 }
 
 // 최신 실행 시각은 실패한 시각일 수도 있다. 성공 기록을 모르면 주문에 실제로 저장된 시각만 표시한다.
@@ -141,9 +139,7 @@ const hit = (...a) => !find || a.join(' ').toLowerCase().includes(find.toLowerCa
 const tag = c => c ? `<em class="ch">${e(c)}</em>` : '';
 const steps = (a, n) => `<div class="steps" role="img" aria-label="${a.length}단계 중 ${n + 1}단계">${a.map((_, i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
 const okBtn = (id, t) => `<button class="ok" data-done="${e(id)}" aria-label="${e(t)} 처리함" title="처리함"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7"/></svg></button>`;
-const chart = n => { const a = m.days.slice(-n), mx = Math.max(1, ...a.map(d => d.t)); return `<div><div class="chart">${a.map(d => `<button data-day="${d.l} (${d.w}) ${won(d.t)}원" aria-label="${d.l} ${won(d.t)}원"><i style="height:${Math.round(d.t / mx * 100)}%"></i></button>`).join('')}</div><div class="cap"><span>${a[0].l}</span><span id="day">최고 ${won(mx)}원</span><span>오늘</span></div></div>`; };
-const moreT = p => { const v = m.more(p, cover, LEAD); return v == null ? num(v) : m.urgent(p, cover, LEAD) ? `<span class="hot">${v}</span>` : v; };
-const coverSel = short => `<label class="cover sub" title="추가주문 = 도착까지 3주와 확보 기간 동안의 예상 판매량에서 남은재고와 입고 예정 수량을 뺀 값. 빨간 숫자는 지금 주문해야 하는 상품">${short ? '' : '추가주문: '}<select id="cover" aria-label="확보 기간">${[14, 21, 30, 45].map(n => `<option value="${n}"${n === cover ? ' selected' : ''}>${n}일분</option>`).join('')}</select> + 도착 3주${short ? '' : ', 입고 예정 수량 제외. 빨간 숫자는 지금 주문'}</label>`;
+const coverSel = short => `<label class="cover sub" title="추가주문 = 확보 기간과 도착 3주 동안 팔릴 양 - 남은 재고 - 오는 중"><select id="cover" aria-label="확보 기간">${[14, 21, 30, 45].map(n => `<option value="${n}"${n === cover ? ' selected' : ''}>${n}일분</option>`).join('')}</select> ${short ? '확보 기준' : '확보 기준으로 계산'}</label>`;
 // 할 일: 슬랙이 원본. 여기서 누른 완료와 되돌리기는 다음 수집 때 슬랙에도 반영됩니다.
 const SLACK = 'https://app.slack.com/client/T0C6T6JKU77/to-dos';
 const todoL = () => T.filter(x => !x.done), todoOld = () => TS?.ok && Date.now() - Date.parse(TS.last_ok_at) > 90 * 6e4;
@@ -151,7 +147,8 @@ const TST = { wait: '대기', doing: '진행중', hold: '보류', done: '완료'
 const todoWhen = x => !x.due ? '마감일 지정' : x.st === 'done' || x.due > M.dayKey(m.now) ? etaT(x.due) : x.due === M.dayKey(m.now) ? '오늘' : `${dS(x.due)} 지남`;
 const todoScope = () => TS && !TS.ok ? `<small class="scope hot" title="${e(TS.message || '')}">수집 실패${TS.last_ok_at ? `, ${M.fmt(TS.last_ok_at)} 내용` : ''}</small>` : todoOld() ? `<small class="scope">${M.dayKey(TS.last_ok_at) === M.dayKey(m.now) ? M.fmt(TS.last_ok_at).split(' ')[1] : M.fmt(TS.last_ok_at)} 기준</small>` : '';
 // 마감일은 글자를 누르면 달력이 열리고, 상태는 바로 고릅니다. 둘 다 고르는 즉시 저장합니다.
-const dueBox = x => `<span class="due ${x.hot ? 'hot' : x.due ? '' : 'sub'}"><span>${todoWhen(x)}</span><input type="date" data-due="${e(x.id)}" value="${x.due || ''}" aria-label="${e(x.title)} 마감일" title="마감일 고르기"></span>`;
+const CAL = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2.5 4.5a1.5 1.5 0 011.5-1.5h8a1.5 1.5 0 011.5 1.5v7a1.5 1.5 0 01-1.5 1.5H4a1.5 1.5 0 01-1.5-1.5zM2.5 6.5h11M5.5 1.8v2.4M10.5 1.8v2.4"/></svg>';
+const dueBox = (x, full) => `<span class="due ${x.hot ? 'hot' : x.due ? '' : 'sub'}"><span>${x.due || full ? todoWhen(x) : CAL}</span><input type="date" data-due="${e(x.id)}" value="${x.due || ''}" aria-label="${e(x.title)} 마감일" title="${x.due ? '마감일 바꾸기' : '마감일 정하기'}"></span>`;
 const stSel = x => `<select class="sts s-${x.st}" data-sts="${e(x.id)}" aria-label="${e(x.title)} 상태">${Object.entries(TST).map(([k, v]) => `<option value="${k}"${k === x.st ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
 // 저장이 끝난 줄만 화면에 반영합니다. 실패하면 원래 값으로 다시 그립니다.
 async function setTodo(id, fn, args, patch, msg) {
@@ -197,86 +194,124 @@ function chCount(s) {
     tip: `${s.to} 열기. ${st.okAt ? `${M.fmt(st.okAt)} 기준` : '아직 받은 적이 없습니다'}${s.kind === 'claims' && s.counts ? ', ' + FD.label(s, 0) : ''}` };
 }
 const fTotal = k => FD.of(k).some(s => s.okAt) ? fRows(k).length : '';
-const fState = k => `<div class="fnote">${FD.of(k).map(s => `<p><strong>${s.to}</strong> <span${FD.bad(s) ? ' class="hot"' : ''}>${e(FD.label(s, fN(s)))}</span>${s.at ? ` <span class="sub">${s.rf ? `조회 기간 ${etaT(s.rf)}부터 ${etaT(s.rt)}, ` : ''}마지막 확인 ${M.fmt(s.at)}${s.msg ? ', ' + e(s.msg) : ''}</span>` : ' <span class="sub">아직 받은 적이 없습니다. 0건이라는 뜻이 아닙니다.</span>'}</p>`).join('')}</div>`;
-const badge = { deposit: () => depRows().length, ask: () => (qNote() ? 0 : qOpen().length) + askRows().length, orders: () => lateRows().length, claims: () => claimRows().filter(c => c.act).length,
+const fState = k => `<div class="fnote">${FD.of(k).map(s => `<p><strong>${s.ch}</strong> <span${FD.bad(s) && s.state !== 'stale' ? ' class="hot"' : ''}>${e(FD.label(s, fN(s)))}</span>${s.at ? `, ${s.rf ? `${dS(s.rf)}~${dS(s.rt)} 조회, ` : ''}${M.fmt(s.at)} 확인${s.msg ? ', ' + e(s.msg) : ''}` : '. 아직 받은 적이 없습니다. 0건이라는 뜻이 아닙니다.'}</p>`).join('')}</div>`;
+const badge = { deposit: () => depRows().length, ...Object.fromEntries(['ask', 'orders', 'claims'].map(k => [k, () => actSum(actRows().find(x => x[0] === k)[2])])),
   stock: () => prods().filter(p => m.urgent(p, cover, LEAD)).length, todo: () => todoL().length };
-badge.today = () => ['deposit', 'ask', 'orders', 'claims', 'stock'].reduce((s, k) => s + badge[k](), 0);
+const ACT = ['deposit', 'ask', 'orders', 'claims', 'stock'];   // 바로 확인할 일. 메뉴에서 건수를 빨갛게 표시
 
-function chAsk(sub) { const l = askRows(), inq = FD.rows.filter(r => r.kind === 'inquiry' && (F.ch === '전체' || r.ch === F.ch)), ans = inq.filter(r => r.here && r.status === 'answered').reverse(), gone = inq.filter(r => !r.here).reverse();
-  const mini = (rows, right) => rows.map(q => `<div class="row"><span class="sub kind">${e(q.cat)}</span><button class="open" data-open="${q.id}"><strong>${tag(q.ch)}${e(fName(q))}</strong><small>${e([q.product && q.title, '끝번호 ' + q.tail, '접수 ' + M.fmt(q.at)].filter(Boolean).join(', '))}</small></button><span class="age sub">${right(q)}</span><span></span></div>`).join('');
+// 수집 범위나 한계처럼 가끔만 필요한 설명은 접어 둡니다.
+const why = (t, html) => `<details class="why"><summary>${t}</summary><div>${html}</div></details>`;
+function chAsk(sub) { const l = askRows().filter(q => F.ch === '전체' || q.ch === F.ch), inq = FD.rows.filter(r => r.kind === 'inquiry' && (F.ch === '전체' || r.ch === F.ch)), ans = inq.filter(r => r.here && r.status === 'answered').reverse(), gone = inq.filter(r => !r.here).reverse();
+  const row = (q, right, btn = '') => `<div class="row"><span class="sub kind">${e(q.cat)}</span><button class="open" data-open="${q.id}"><strong>${tag(q.ch)}${e(fName(q))}</strong><small>${e([q.product && q.title, M.fmt(q.at)].filter(Boolean).join(', '))}</small></button>${right}${btn}</div>`;
   const aR = FD.of('inquiry').filter(s => s.af).map(s => `${s.ch} ${etaT(s.af)}부터 ${etaT(s.at2)}`).join(', ');
-  return (sub ? `<section><div class="head"><h2>네이버페이센터 · 톡체크아웃 <small>관리자 화면에서 읽어 온 답변 전 문의, 채널마다 약 2주</small></h2></div>` : top_('고객문의', '네이버페이센터와 톡체크아웃 관리자 화면에서 읽어 온 답변 전 문의. 채널마다 약 2주, 실제 조회 기간은 아래에 표시')) + fState('inquiry') +
-  `<div class="head">${tabs('ch', [['전체', fTotal('inquiry')], ...FD.of('inquiry').map(s => [s.ch, s.okAt ? fN(s) : null])])}</div>` +
-  (l.filter(q => F.ch === '전체' || q.ch === F.ch).map(q => `<div class="row"><span class="sub kind">${e(q.cat)}</span><button class="open" data-open="${q.id}"><strong>${tag(q.ch)}${e(fName(q))}</strong><small>${e([q.product && q.title, '끝번호 ' + q.tail, '접수 ' + M.fmt(q.at)].filter(Boolean).join(', '))}</small></button><span class="age ${m.now - new Date(q.at) > 864e5 ? 'hot' : 'sub'}">${M.age(q.at, m.now)}</span><button class="btn" data-done="${q.id}">처리함</button></div>`).join('')
-    || `<p class="empty">${FD.of('inquiry').filter(s => F.ch === '전체' || s.ch === F.ch).some(s => s.okAt) ? '답변할 문의가 없습니다.' : '연결되지 않아 건수를 알 수 없습니다.'}</p>`) +
-  `<section><div class="head"><h2>답변 완료 <small>${ans.length}건, 임시 범위 약 2주${aR ? ` (실제 조회: ${aR})` : ''}</small></h2></div><p class="sub">답변 완료 조회가 접수일 기준인지 답변일 기준인지, 양 끝 날짜가 포함되는지는 아직 검증하지 못했습니다. 그래서 이 목록이 그 기간의 답변 전부라고 볼 수 없습니다.</p>${mini(ans, q => q.closed ? '답변 ' + M.fmt(q.closed).split(' ')[0] : '') || '<p class="empty">받은 답변 완료 건이 없습니다. 없다는 뜻이 아닐 수 있습니다.</p>'}</section>` +
-  (gone.length ? `<section><div class="head"><h2>최근 수집 목록에 없는 글 <small>${gone.length}건</small></h2></div><p class="sub">전에는 읽혔지만 마지막 수집 목록에는 없던 글입니다. 답변됐거나 조회 기간에서 벗어났을 수 있고, 수집이 빠뜨렸을 수도 있습니다. 확인되지 않았으므로 지우지 않고 그대로 둡니다. 위의 답변 전 건수에는 넣지 않았습니다.</p>${mini(gone, q => q.status === 'waiting' ? '답변 전이었음' : '답변 완료였음')}</section>` : '') +
-  `<p class="sample">조회 기간보다 오래된 답변 전 문의는 조회하지 않으므로 여기에 없습니다. 없다는 뜻이 아니라 알 수 없다는 뜻이니 관리자 화면에서 따로 확인해 주세요. 기간 양 끝 날짜의 글이 포함되는지는 아직 확인되지 않았습니다. 문의와 답변 본문은 항목을 열 때만 불러오며 등록된 계정만 볼 수 있습니다. 보존 정책이 정해지기 전이라 자동으로도, 화면에서도 지우지 않습니다. 고객 이름과 연락처는 받지 않고, 원래 문의번호 대신 끝 4자리만 보입니다. ${sub ? '위의 카페24 상품 Q&A와는 따로 세고, 같은 고객의 글이 양쪽에 있어도 합치지 않습니다.' : '카페24 게시판 글은 여기에 들어 있지 않으므로 이 건수는 전체 문의 건수가 아닙니다.'}</p>` + (sub ? '</section>' : ''); }
+  return (sub ? `<section><div class="head"><h2>네이버 · 카카오 <small>답변 전 문의, 최근 약 2주</small></h2>` : top_('고객문의', '네이버 · 카카오의 답변 전 문의, 최근 약 2주') + '<section><div class="head">') +
+  tabs('ch', [['전체', fTotal('inquiry')], ...FD.of('inquiry').map(s => [s.ch, s.okAt ? fN(s) : null])]) + '</div>' +
+  (l.length ? `<div class="box">${l.map(q => row(q, `<span class="age ${m.now - new Date(q.at) > 864e5 ? 'hot' : 'sub'}">${M.age(q.at, m.now)}</span>`, `<button class="btn" data-done="${q.id}">처리함</button>`)).join('')}</div>`
+    : `<p class="empty">${FD.of('inquiry').filter(s => F.ch === '전체' || s.ch === F.ch).some(s => s.okAt) ? '답변할 문의가 없습니다.' : '연결되지 않아 건수를 알 수 없습니다.'}</p>`) + fState('inquiry') +
+  (ans.length ? why(`답변 완료 ${ans.length}건`, `<div class="box">${ans.map(q => row(q, `<span class="age sub">${q.closed ? '답변 ' + M.fmt(q.closed).split(' ')[0] : ''}</span>`)).join('')}</div>`) : '') +
+  (gone.length ? why(`최근 수집 목록에 없는 글 ${gone.length}건`, `<p class="sub">전에는 읽혔지만 마지막 수집에는 없던 글입니다. 답변됐거나 조회 기간을 벗어났을 수 있고, 수집이 빠뜨렸을 수도 있습니다. 위 건수에는 넣지 않았습니다.</p><div class="box">${gone.map(q => row(q, `<span class="age sub">${q.status === 'waiting' ? '답변 전이었음' : '답변 완료였음'}</span>`)).join('')}</div>`) : '') +
+  why('수집 기준', `<p>약 2주보다 오래된 문의는 읽지 않습니다. 여기에 없어도 관리자 화면에는 있을 수 있습니다.</p><p>답변 완료 목록은 그 기간의 답변 전부가 아닐 수 있습니다. 접수일 기준인지 답변일 기준인지 아직 확인하지 못했습니다.${aR ? ` 실제 조회: ${aR}.` : ''}</p><p>고객 이름과 연락처는 받지 않습니다. 본문은 항목을 열 때만 불러옵니다.</p><p>${sub ? '카페24 상품 Q&A와는 따로 셉니다. 같은 고객의 글이 양쪽에 있어도 합치지 않습니다.' : '카페24 게시판 글은 들어 있지 않습니다.'}</p>`) + '</section>'; }
+
+const man = v => v >= 1e4 ? Math.round(v / 1e4).toLocaleString('ko-KR') + '만' : won(v);
+const GO = '<svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3.5 10.5l7-7M5 3.5h5.5V9"/></svg>';
+// 매출 막대: 오늘은 가장 진한 색, 지난주 같은 요일은 빗금, 점선은 오늘을 뺀 하루 평균
+const chart = n => { const a = m.days.slice(-n), mx = Math.max(1, ...a.map(d => d.t)), av = a.slice(0, -1).reduce((s, d) => s + d.t, 0) / Math.max(1, n - 1), pk = a.findIndex(d => d.t === mx), gap = n > 14 ? 5 : n > 7 ? 2 : 1;
+  return `<div class="chart"><div class="bars">${a.map((d, i) => `<button class="${[i === n - 1 && 'now', i === n - 8 && 'wk', i === pk && 'pk', i < 2 && 'l', i > n - 3 && 'r'].filter(Boolean).join(' ')}" aria-label="${d.l} ${d.w}요일 ${won(d.t)}원"><i style="height:${(d.t / mx * 100).toFixed(1)}%"></i>${i === pk && d.t ? `<b>${man(d.t)}</b>` : ''}<em>${d.l} (${d.w}) ${won(d.t)}원</em></button>`).join('')}<span class="avg" style="bottom:calc((100% - 26px)*${(av / mx).toFixed(3)})"></span></div>
+<div class="xs" aria-hidden="true">${a.map((d, i) => `<span${i === n - 1 ? ' class="on"' : ''}>${i === n - 1 ? '오늘' : (n - 1 - i) % gap ? '' : i === 0 || d.k.endsWith('-01') || i < gap ? d.l : d.k.slice(8).replace(/^0/, '')}</span>`).join('')}</div>
+<p class="key"><span><i class="k-now"></i>오늘</span>${n > 7 ? '<span><i class="k-wk"></i>지난주 같은 요일</span>' : ''}<span><i class="k-av"></i>하루 평균 ${man(av)}원</span></p></div>`; };
+// 재고 막대: 전체 길이 = 확보 기간 + 도착 3주 동안 팔릴 양. 검정은 남은 재고, 빗금은 오는 중, 빈 곳이 더 주문할 양, 세로선은 지금 주문하면 도착하는 때
+const meter = p => { if (!m.P[p].week && !m.incq(p)) return '<span class="sub">최근 판매 없음</span>'; const w = m.P[p].week / 7, l = Math.max(0, m.left(p) ?? 0), c = m.incq(p), all = Math.max(1, Math.ceil(w * (cover + LEAD)), l + c), pc = v => (v / all * 100).toFixed(1);
+  return `<span class="meter" role="img" aria-label="남은 재고 ${l}개, 오는 중 ${c}개, 필요한 재고 ${all}개"><span class="mb"><i style="width:${pc(l)}%"></i><i class="in" style="width:${pc(c)}%"></i></span>${w ? `<b style="left:${pc(w * LEAD)}%"></b>` : ''}</span>`; };
+const meterKey = '<span><i class="k-ink"></i>남은 재고</span><span><i class="k-in"></i>오는 중</span><span><i class="k-no"></i>더 주문할 양</span><span><i class="k-ld"></i>지금 주문하면 도착</span>';
+const leftT = p => { const l = m.left(p), w = m.P[p].week / 7; return l == null ? '재고 모름' : l < 0 ? `<span class="hot">${-l}개 부족</span>` : l === 0 ? '<span class="hot">품절</span>' : `${l}개${w ? `, ${Math.floor(l / w)}일치` : ''}`; };
+const addT = p => { const v = m.more(p, cover, LEAD); return v == null ? num(v) : v ? `<span class="pill${m.urgent(p, cover, LEAD) ? ' hot' : ''}">+${v}</span>` : '<span class="sub">0</span>'; };
+// 도착 일정: 가로축이 날짜, 막대가 도착 예상 기간. 검정은 한국으로 출고된 것, 흰색은 아직 중국에 있어 추정인 것
+function arrivals(list, skip) {
+  const day = k => Math.round((Date.parse(k) - Date.parse(M.dayKey(m.now))) / 864e5), span = Math.max(14, ...list.map(g => g.eta ? day(g.eta) + 2 : 0)), st = Math.ceil(span / 5), pc = v => (v / span * 100).toFixed(2);
+  const lab = i => dS(M.dayKey(+m.now + i * 864e5));
+  return `<div class="tl ax sub" aria-hidden="true"><span></span><span class="tk">${Array.from({ length: Math.ceil(span / st) }, (_, i) => i * st).filter(i => i / span < .9).map(i => `<em style="left:${pc(i)}%"${i ? '' : ' class="on"'}>${i ? lab(i) : '오늘'}</em>`).join('')}</span></div>` +
+  list.map(g => { const a = g.eta ? Math.max(0, day(g.eta1 || g.eta)) : 0, b = g.eta ? Math.max(a, day(g.eta)) + 1 : 0, w = gWarn(g) || (skip.has(g.p) ? '' : runT(g.p));
+    return `<button class="tl" data-open="${e(g.id)}" title="${e(nm(g.p))}"><span class="tn"><strong>${e(nm(g.p))}</strong><small>${g.gtk && !g.sure ? '약 ' : ''}${g.q}개, ${w ? `<span class="hot">${e(w)}</span>` : e(gSt(g))}</small></span><span class="tk" style="--t:${pc(st)}%">${g.eta ? `<i class="${g.step >= 3 ? '' : 'in'}" style="${b / span > .75 ? `right:${pc(span - b)}%` : `left:min(${pc(a)}%, 100% - 96px)`};width:${pc(b - a)}%">${etaG(g)}</i>` : `<i class="no" style="left:0">${g.late ? '늦어짐' : '도착일 미정'}</i>`}</span></button>`; }).join('');
+}
+const badgeSt = o => `<span class="bd ${{ 입금전: 'b-wait', 배송준비: 'b-ready', 배송중: 'b-go' }[o.g] || 'b-end'}">${e(o.st)}</span>`;
+// 주문 처리표와 메뉴 건수가 같이 쓰는 채널별 건수. 네이버·카카오로 결제된 카페24 주문은 해당 채널에서만 셉니다.
+function actRows() {
+  const own = l => l.filter(o => !['네이버', '카카오'].includes(o.ch)), ol = own(lateRows()), oc = own(claimRows()), warn = orderAlert() ? '수집 실패' : '', tip = '카페24 관리자 열기';
+  return [
+    ['ask', '고객문의', [...(LIVE ? [{ ch: '카페24', n: qNote() ? null : qOpen().length, warn: qNote() ? '확인 불가' : '', url: 'https://foundmare.cafe24.com/admin/php/shop1/b/board_admin_bulletin_l.php?board_no=6', tip: qNote() || '카페24 상품 Q&A 열기' }] : []), ...FD.of('inquiry').map(chCount)]],
+    ['orders', '발송지연', [{ ch: '카페24', n: ol.length, warn, url: c24Ready(ol), tip }, ...FD.of('delay').map(chCount)]],
+    ['claims', '취소·반품', [{ ch: '카페24', n: oc.length, warn, url: c24Claim(oc[0]?.g), tip }, ...FD.of('claims').map(chCount)]]];
+}
+const actSum = l => l.reduce((s, c) => s + (c.n || 0), 0);
 const S = {
+// 오늘: 위는 매출과 바로 처리할 일, 아래 왼쪽은 재고와 입고 계획, 오른쪽은 할 일. 요약만 두고 상세는 각 메뉴에 둡니다.
 today() {
-  const pan = (k, t, n, body, hot, x = '', none = '남은 일이 없습니다.') => `<section class="pan" aria-label="${t}"><h2><a href="#${k}">${t}</a>${x}<span${hot ? ' class="hot"' : ''}>${n}</span></h2><div class="list">${body || `<p class="none">${none}</p>`}</div></section>`;
-  const it = (id, t, sub, r, hot, ok, ch) => `<div class="it"><button class="open" data-open="${e(id)}" title="${e(t)}"><span class="l1"><strong>${tag(ch)}${e(t)}</strong><span class="${hot ? 'hot' : 'sub'}">${e(r)}</span></span><small>${e(sub)}</small></button>${ok ? okBtn(id, t) : ''}</div>`;
+  const card = (k, t, body, { cls = '', n = '', x = '' } = {}) => `<section class="card pan c-${k}${cls}" aria-label="${t}"><h2><a href="#${k}">${t}</a>${n === '' ? '' : `<span class="cnt">${n}</span>`}${x}<a class="go" href="#${k}" aria-label="${t} 자세히">${GO}</a></h2>${body}</section>`;
+  const none = t => `<p class="none">${t}</p>`;
   const d = depRows(), sold = prods(), ps = prods(true).filter(p => m.more(p, cover, LEAD) > 0), unk = sold.filter(p => m.more(p, cover, LEAD) == null).length, low = badge.stock(), tl = todoL();
-  // 플랫폼별 건수만 보여 주는 칸. 숫자를 누르면 그 채널 관리자 화면이 새 탭으로 열립니다.
-  const tile = (k, t, list) => { const old = list.filter(c => c.old && c.at).map(c => c.at).sort()[0], since = old && (M.dayKey(old) === M.dayKey(m.now) ? M.fmt(old).split(' ')[1] : M.fmt(old)), v = c => c.n == null || (!c.n && c.warn) ? '-' : c.n;
-    return `<section class="pan" aria-label="${t}"><h2><a href="#${k}">${t}</a>${old ? `<small class="scope">${since} 기준</small>` : ''}</h2><div class="chs">${list.map(c => `<a href="${e(c.url)}" target="_blank" rel="noopener" title="${e(c.tip)}"><strong class="${c.n ? 'hot' : 'zero'}">${v(c)}</strong><small${c.warn ? ' class="hot"' : ''}>${c.ch}${c.warn ? ' ' + c.warn : ''}</small></a>`).join('')}</div></section>`; };
-  const own = l => l.filter(o => !['네이버', '카카오'].includes(o.ch)), ol = own(lateRows()), oc = own(claimRows()), bad24 = orderAlert() ? '수집 실패' : '', tip24 = '카페24 관리자 열기';
-  const td = m.days[29], lw = m.days[22];
-  const stat = k => m.O.filter(o => o.g === k).length;
-  return `<h1 class="vh">오늘</h1><div class="strip"><div><p class="sub">오늘 매출, 결제 ${m.paidToday}건</p><p class="big">${won(td.t)}<i>원</i>${lw.t ? ` <small title="지난주 ${lw.w}요일 하루 매출과 비교">지난주 ${lw.w} ${Math.round(td.t / lw.t * 100)}%</small>` : ''}</p></div>${chart(14)}
-<div class="stat">${['입금전', '배송준비', '배송중', '배송완료'].map(k => `<a href="${e(statUrl[k]())}" target="_blank" rel="noopener" title="카페24 ${k} 주문 열기"><strong>${stat(k)}</strong><small>${k}</small></a>`).join('')}</div></div>
-<div class="band">
-<section class="pan" aria-label="입금확인"><h2><a href="#deposit">입금확인</a><small class="scope">구매금액 / 입금액</small><a class="cnt" href="${e(statUrl.입금전())}" target="_blank" rel="noopener" title="카페24 입금전 주문 열기">${d.length}</a></h2><div class="list">${d.map(x => `<div class="dep"><button class="open" data-open="d${e(x.id)}" title="${e(x.names.map(nm).join(', '))}"><strong>${e(x.who)}</strong><small>${e(x.dep && x.dep !== x.who ? '입금자명 ' + x.dep : x.names.map(nm).join(', '))}</small><span>${payT(x)}</span><span class="sub">${M.age(x.at, m.now)}</span></button>${okBtn('d' + x.id, x.who)}</div>`).join('') || '<p class="none">입금을 기다리는 주문이 없습니다.</p>'}</div></section>
-${tile('ask', '고객문의', [...(LIVE ? [{ ch: '카페24', n: qNote() ? null : qOpen().length, warn: qNote() ? '확인 불가' : '', url: 'https://foundmare.cafe24.com/admin/php/shop1/b/board_admin_bulletin_l.php?board_no=6', tip: qNote() || '카페24 상품 Q&A 열기' }] : []), ...FD.of('inquiry').map(chCount)])}
-${tile('orders', '발송지연', [{ ch: '카페24', n: ol.length, warn: bad24, url: c24Ready(ol), tip: tip24 }, ...FD.of('delay').map(chCount)])}
-${tile('claims', '취소·반품', [{ ch: '카페24', n: oc.length, warn: bad24, url: c24Claim(oc[0]?.g), tip: tip24 }, ...FD.of('claims').map(chCount)])}
-</div>
-<div class="grid">
-${pan('stock', '재고', low ? `지금 주문 ${low}` : ps.length ? `추가주문 ${ps.length}` : '', ps.length ? `<div class="st sub"><span>상품</span><span>현재<br>재고</span><span>현재<br>주문</span><span>남은<br>재고</span><span>7일<br>판매</span><span>추가<br>주문</span></div>` + ps.map(p => `<button class="st" data-open="p${e(p)}"><strong>${e(nm(p))}</strong><span>${num(m.P[p].stock)}</span><span>${m.need(p)}</span><span class="${m.left(p) < 0 ? 'hot' : ''}">${num(m.left(p))}</span><span>${m.P[p].week}</span><span>${moreT(p)}</span></button>`).join('') + (unk ? `<p class="none">재고를 몰라 계산하지 못한 상품 ${unk}개</p>` : '') : '', low, coverSel(1), !Object.keys(m.P).length ? '설정에서 재고 파일을 올려 주세요.' : unk ? `재고를 몰라 계산하지 못한 상품 ${unk}개` : '추가주문이 필요한 상품이 없습니다.')}
-${pan('china', '중국 구매', m.G.length, [...m.G].sort((a, b) => (runT(b.p) || gWarn(b) ? 1 : 0) - (runT(a.p) || gWarn(a) ? 1 : 0)).map(g => it(g.id, `${nm(g.p)} ${g.q}개`, [gWarn(g) || runT(g.p), gSt(g), g.note].filter(Boolean).join(', '), etaG(g), runT(g.p) || g.late) + gBar(g)).join(''), 0, gtkBad() ? `<small class="scope hot">${e(gtkBad())}</small>` : '', '입고 예정이 없습니다.')}
-${pan('todo', '할 일', TS?.last_ok_at ? tl.length : '', tl.map(x => `<div class="it td"><button class="open" data-open="t${e(x.id)}" title="${e(x.title)}"><strong${x.st === 'hold' ? ' class="sub"' : ''}>${e(x.title)}</strong></button>${dueBox(x)}${stSel(x)}</div>`).join(''), 0, todoScope(), TS?.last_ok_at ? '남은 할 일이 없습니다.' : '아직 슬랙에서 받은 적이 없습니다.')}
+  const CH = ['카페24', '네이버', '카카오'], act = actRows();
+  const cells = act.flatMap(x => x[2]), miss = cells.filter(c => c.n == null || c.warn).length + unk + (!TS?.last_ok_at || TS.ok === false ? 1 : 0) + (Object.keys(m.P).length ? 0 : 1);
+  const old = cells.filter(c => c.old && c.at).map(c => c.at).sort()[0], since = old && (M.dayKey(old) === M.dayKey(m.now) ? M.fmt(old).split(' ')[1] : M.fmt(old));
+  // 첫 줄 요약: 지금 확인할 일만 셉니다. 읽지 못한 곳이 있으면 없다고 말하지 않습니다.
+  const todo = [['deposit', '입금확인', d.length], ...act.map(([k, t, l]) => [k, t, actSum(l)]), ['stock', '지금 주문할 재고', low], ['todo', '오늘까지 할 일', tl.filter(x => x.hot).length]].filter(x => x[2]), all = todo.reduce((s, x) => s + x[2], 0);
+  const dt = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(m.now);
+  const cell = c => !c ? '<span class="sub">-</span>' : `<a href="${e(c.url)}" target="_blank" rel="noopener" title="${e(c.tip)}"${c.n ? ' class="on"' : ''}>${c.warn && !c.n ? `<small class="hot">${c.warn}</small>` : c.n == null ? '-' : c.n}</a>`;
+  const td = m.days[29], lw = m.days[22], stat = k => m.O.filter(o => o.g === k).length, pct = lw.t ? Math.round(td.t / lw.t * 100) : null;
+  return `<header class="hi"><h1>${all ? `지금 확인할 일 ${all}건` : miss ? '확인하지 못한 항목이 있습니다' : '지금 급한 일이 없습니다'}</h1><p class="sub">${dt}</p><p class="say">${todo.map(([k, t, n]) => `<a href="#${k}">${t} <b>${n}</b></a>`).join('')}${miss ? `<span class="hot">확인 못 한 항목 ${miss}</span>` : ''}</p></header>
+<div class="home">
+<section class="card hero c-sales" aria-label="오늘 매출"><h2><a href="#sales">오늘 매출</a><a class="go" href="#sales" aria-label="매출 자세히">${GO}</a></h2><div class="now-v"><p class="sub">결제 ${m.paidToday}건</p><p class="big">${won(td.t)}<i>원</i></p>${pct == null ? '' : `<p class="vs"><b${pct >= 100 ? ' class="up"' : ''}>${pct}%</b>지난주 ${lw.w}요일 하루 대비</p>`}</div>${chart(14)}</section>
+${card('orders', '주문 처리', `<div class="flow">${['배송준비', '배송중'].map(k => `<a href="${e(statUrl[k]())}" target="_blank" rel="noopener" title="카페24 ${k} 주문 열기"><small>${k}</small><strong>${stat(k)}</strong></a>`).join('')}</div>
+<div class="mx"><div class="mh sub"><span></span>${CH.map(c => `<span>${c}</span>`).join('')}</div>${act.map(([k, t, l]) => `<div><a class="mt" href="#${k}">${t}</a>${CH.map(c => cell(l.find(x => x.ch === c))).join('')}</div>`).join('')}</div>`, { x: since ? `<small class="scope">채널 ${since} 기준</small>` : '' })}
+${card('deposit', '입금확인', `<div class="list">${d.map(x => `<div class="dep"><button class="open" data-open="d${e(x.id)}" title="${e(x.names.map(nm).join(', '))}"><strong>${e(x.who)}${x.dep && x.dep !== x.who ? ` <small>${e(x.dep)}</small>` : ''}</strong><span>${payT(x)}</span><span class="sub">${M.age(x.at, m.now)}</span></button>${okBtn('d' + x.id, x.who)}</div>`).join('') || none('입금을 기다리는 주문이 없습니다.')}</div>`, { n: d.length ? `<a href="${e(statUrl.입금전())}" target="_blank" rel="noopener" title="카페24 입금전 주문 열기">${d.length}</a>` : 0, x: d.length ? '<small class="scope">구매금액 / 입금액</small>' : '' })}
+${card('stock', '재고 주문', (ps.length ? `<p class="key">${meterKey}</p>` : '') + `<div class="list">${ps.map(p => `<button class="sk" data-open="p${e(p)}" title="${e(nm(p))}"><span class="tn"><strong>${e(nm(p))}</strong><small>${runT(p) && m.left(p) > 0 ? `<span class="hot">${runT(p)}</span>` : leftT(p)}</small></span>${meter(p)}${addT(p)}</button>`).join('') || none(!Object.keys(m.P).length ? '설정에서 재고 파일을 올려 주세요.' : unk ? `재고를 몰라 계산하지 못한 상품 ${unk}개` : '더 주문할 상품이 없습니다.')}${ps.length && unk ? none(`재고를 몰라 계산하지 못한 상품 ${unk}개`) : ''}</div>`, { x: coverSel(1) })}
+${card('china', '중국에서 오는 중', `<div class="list">${m.G.length ? arrivals(m.G, new Set(ps)) : none('입고 예정이 없습니다.')}</div>`, { n: m.G.length, x: !gtkBad() ? '<small class="scope">채운 막대 한국으로 출고, 빈 막대 추정</small>' : `<small class="scope hot" title="${e(gtkBad())}">${e(gtkBad())}</small>` })}
+${card('todo', '할 일', `<div class="list">${tl.map(x => `<div class="td"><button class="open" data-open="t${e(x.id)}" title="${e(x.title)}"><strong${x.st === 'hold' ? ' class="sub"' : ''}>${e(x.short)}</strong></button>${dueBox(x)}${stSel(x)}</div>`).join('') || none(TS?.last_ok_at ? '남은 할 일이 없습니다.' : '아직 슬랙에서 받은 적이 없습니다.')}</div>`, { n: TS?.last_ok_at ? tl.length : '', x: todoScope() })}
 </div>`; },
 sales() {
-  const a = m.days.slice(-F.sales), t = a.reduce((s, d) => s + d.t, 0), c = m.chans.map(n => [n, a.reduce((s, d) => s + (d.by[n] || 0), 0)]), cm = Math.max(1, ...c.map(x => x[1]));
+  const n = F.sales, a = m.days.slice(-n), pv = m.days.slice(-2 * n, -n), t = a.reduce((s, d) => s + d.t, 0), pt = pv.length === n ? pv.reduce((s, d) => s + d.t, 0) : 0, df = pt ? Math.round((t / pt - 1) * 100) : null;
+  const c = m.chans.map(x => [x, a.reduce((s, d) => s + (d.by[x] || 0), 0)]).filter(x => x[1]).sort((x, y) => y[1] - x[1]);
   const top = Object.values(m.P).filter(p => p.week).sort((x, y) => y.week - x.week).slice(0, 5), tm = Math.max(1, ...top.map(p => p.week));
   return top_('매출', '결제금액 기준, 환불 차감 전', tabs('sales', [[7, null, '7일'], [14, null, '14일'], [30, null, '30일']])) +
-`<div class="sales"><div><p class="sub">최근 ${F.sales}일</p><p class="big">${won(t)}<i>원</i></p><p class="sub">하루 평균 ${won(t / F.sales)}원</p></div>${chart(F.sales)}</div>
-<section class="two"><div><div class="head"><h2>결제 경로</h2></div>${c.map(([n, v]) => `<div class="hbar"><span>${e(n)}</span><i style="width:${v / cm * 100}%"></i><span>${won(v)}</span></div>`).join('')}</div>
-<div><div class="head"><h2>많이 팔린 상품 <small>최근 7일</small></h2></div>${top.map(p => `<div class="hbar" style="grid-template-columns:minmax(0,150px) minmax(0,1fr) 44px"><span>${e(p.name)}</span><i style="width:${p.week / tm * 100}%"></i><span>${p.week}개</span></div>`).join('') || '<p class="none">최근 7일 판매가 없습니다.</p>'}</div></section>
-<section><div class="head"><h2>일별</h2></div>${table(['날짜', ...m.chans.map(x => '#' + x), '#합계'], [...a].reverse().map(d => [`<strong>${d.l} (${d.w})</strong>`, ...m.chans.map(x => won(d.by[x])), `<strong>${won(d.t)}</strong>`]))}</section>`; },
-deposit() { return top_('입금확인', '주문 후 아직 입금이 확인되지 않은 건입니다. 은행 입금 내역과 비교해 처리해 주세요') +
-  table(['주문', '상품', '#구매금액 / 입금액', '입금자명', '결제수단', '#경과', ''], depRows().map(d => [open_('d' + d.id, d.who) + `<small>${M.fmt(d.at)}</small>`, e(d.names.map(nm).join(', ')), payT(d), d.dep && d.dep !== d.who ? `<strong>${e(d.dep)}</strong>` : e(d.dep), e(d.method), M.age(d.at, m.now), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), '입금을 기다리는 주문이 없습니다.'); },
+`<div class="card sales"><div><p class="sub">최근 ${n}일</p><p class="big">${won(t)}<i>원</i></p><p>${df == null ? '' : `<span class="pill">${df > 0 ? '+' : ''}${df}%</span> <span class="sub">직전 ${n}일 대비</span>`}</p><p class="sub">하루 평균 ${won(t / n)}원</p></div>${chart(n)}</div>
+<div class="two"><section class="card"><h2>결제 경로 <small>최근 ${n}일</small></h2>${t ? `<div class="share" role="img" aria-label="${c.map(([x, v]) => `${x} ${Math.round(v / t * 100)}%`).join(', ')}">${c.map(([, v]) => `<i style="width:${v / t * 100}%"></i>`).join('')}</div>${c.map(([x, v]) => `<p class="sh"><i></i><span>${e(x)}</span><span class="sub">${won(v)}원</span><b>${Math.round(v / t * 100)}%</b></p>`).join('')}` : '<p class="none">이 기간의 매출이 없습니다.</p>'}</section>
+<section class="card"><h2>많이 팔린 상품 <small>최근 7일</small></h2>${top.map(p => `<div class="hbar"><span>${e(p.name)}</span><i style="width:${p.week / tm * 100}%"></i><b>${p.week}개</b></div>`).join('') || '<p class="none">최근 7일 판매가 없습니다.</p>'}</section></div>
+<section><div class="head"><h2>일별 매출</h2></div>${table(['날짜', ...m.chans.map(x => '#' + x), '#합계'], [...a].reverse().map(d => [`<strong>${d.l} (${d.w})</strong>`, ...m.chans.map(x => d.by[x] ? won(d.by[x]) : '<span class="sub">0</span>'), `<strong>${won(d.t)}</strong>`]))}</section>`; },
+deposit() { return top_('입금확인', '은행 입금 내역과 대조한 뒤 처리함을 눌러 주세요') +
+  table(['주문자', '입금자명', '상품', '#구매금액 / 입금액', '#경과', ''], depRows().map(d => [open_('d' + d.id, d.who), !d.dep ? '<span class="sub">없음</span>' : d.dep !== d.who ? `<strong>${e(d.dep)}</strong>` : '<span class="sub">주문자와 같음</span>', e(d.names.map(nm).join(', ')), payT(d), M.age(d.at, m.now), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), '입금을 기다리는 주문이 없습니다.'); },
 ask() { return LIVE ? qPage() + chAsk(1) : chAsk(0); },
 orders() { const st = ['입금전', '배송준비', '배송중', '배송완료'], n = k => m.O.filter(o => o.g === k).length;
   const l = m.O.filter(o => (F.orders === '전체' || (F.orders === '발송지연' ? o.late : o.g === F.orders)) && hit(o.oid, o.who, nm(o.p), o.ch));
-  return top_('주문·배송', '최근 45일 주문에 현재 재고를 붙여 봅니다', search('주문번호, 이름, 상품')) +
+  const short = o => ['배송준비', '입금전'].includes(o.g) && m.P[o.p].stock != null && m.P[o.p].stock < o.q;
+  return top_('주문·배송', '최근 45일', search('주문번호, 이름, 상품')) +
   `<div class="head">${tabs('orders', [['전체', m.O.length], ['발송지연', m.O.filter(o => o.late).length], ...st.map(s => [s, n(s)])])}</div>` +
-  table(['주문', '상품', '채널', '상태', '#금액', '#재고'], l.slice(0, 300).map(o => [open_('o' + o.id, o.who || o.oid) + `<small>${M.fmt(o.at)}</small>`, `${e(nm(o.p))}${o.q > 1 ? ` ${o.q}개` : ''}`, e(o.ch), o.late ? `<span class="hot">발송지연 ${o.late}영업일</span>` : e(o.st) + (o.ship ? `<small>${e(o.ship)}</small>` : ''), won(o.sum), ['배송준비', '입금전'].includes(o.g) ? (m.P[o.p].stock != null && m.P[o.p].stock < o.q ? `<span class="hot">${m.P[o.p].stock}</span>` : num(m.P[o.p].stock)) : ''])) + (l.length > 300 ? `<p class="sample">${l.length}건 중 최근 300건만 보입니다. 검색으로 좁혀 주세요.</p>` : '') +
-  (['전체', '발송지연'].includes(F.orders) ? `<section><div class="head"><h2>채널 관리자 화면의 발송지연</h2></div>${fState('delay')}` + table(['상품', '채널', '#결제', '#발송기한', '#끝번호', ''], chLate().map(x => [open_(x.id, fName(x)), e(x.ch), M.fmt(x.at), x.due ? etaT(x.due) : '-', e(x.tail), `<button class="btn" data-done="${x.id}">처리함</button>`]), !FD.of('delay').some(s => s.okAt) ? '연결되지 않아 건수를 알 수 없습니다.' : FD.of('delay').some(s => s.okAt && s.ver === false) ? '읽어 온 줄은 없지만 지연 필터가 실제로 걸렸는지 확인하지 못해 0건으로 확정할 수 없습니다.' : '관리자 화면에 발송지연으로 표시된 주문이 없습니다.') +
-  `<p class="sample">두 채널의 공개 도움말에 따르면 기본 발송기한은 결제완료 후 3영업일이고, 카카오는 지연 안내를 하면 기한이 달라질 수 있습니다. 여기서는 기한을 계산하지 않고 관리자 화면이 지연으로 표시한 줄만 받습니다. 위 표의 카페24 발송지연과 같은 주문일 수 있습니다. 주문번호를 저장하지 않아 서로 맞춰 보지 않으며, 합치지 않고 따로 보여 줍니다.</p></section>` : '') +
-  (F.orders === '전체' ? `<section><div class="head"><h2>아직 발송하지 않은 채널 주문 <small>발송기한이 가까운 순</small></h2></div>${fState('pending')}` + table(['상품', '채널', '#결제', '#발송기한', '#남은 기간', '#끝번호'], pendRows().map(x => [open_(x.id, fName(x)), e(x.ch), M.fmt(x.at), etaT(x.due), FD.soon(x) ? `<strong class="hot">${FD.dueText(x.due)}</strong>` : FD.dueText(x.due), e(x.tail)]), FD.of('pending').some(s => s.okAt) ? '관리자 화면에 미발송 주문이 없습니다.' : '연결되지 않아 건수를 알 수 없습니다.') +
-  `<p class="sample">발송기한은 계산하지 않고 각 관리자 화면에 적힌 날짜를 그대로 보여 줍니다. 오늘이나 내일까지이거나 이미 지난 주문을 임박으로 표시합니다. 연결되지 않은 채널은 임박 주문이 없다는 뜻이 아닙니다.</p></section>` : ''); },
-claims() { const l = m.C.filter(c => F.claims === '전체' || c.g === F.claims); return top_('취소·반품', '끝나지 않은 취소, 반품, 교환') +
+  table(['주문자', '상품', '채널', '상태', '#금액', '#주문 시각'], l.slice(0, shown).map(o => [open_('o' + o.id, o.who || o.oid), `${e(nm(o.p))}${o.q > 1 ? ` <strong>${o.q}개</strong>` : ''}${short(o) ? ` <span class="hot">재고 ${m.P[o.p].stock}개</span>` : ''}`, e(o.ch), o.late ? `<span class="bd b-hot">발송지연 ${o.late}영업일</span>` : badgeSt(o), won(o.sum), M.fmt(o.at)])) + (l.length > shown ? `<p class="mid-btn"><button class="btn" data-shown>${l.length - shown}건 더 보기</button></p>` : '') +
+  (['전체', '발송지연'].includes(F.orders) ? `<section><div class="head"><h2>네이버 · 카카오 발송지연</h2></div>` + table(['상품', '채널', '#결제', '#발송기한', ''], chLate().map(x => [open_(x.id, fName(x)), e(x.ch), M.fmt(x.at), x.due ? etaT(x.due) : '-', `<button class="btn" data-done="${x.id}">처리함</button>`]), !FD.of('delay').some(s => s.okAt) ? '연결되지 않아 건수를 알 수 없습니다.' : FD.of('delay').some(s => s.okAt && s.ver === false) ? '읽어 온 지연 주문은 없습니다. 지연 필터가 걸렸는지 확인하지 못해 0건으로 확정할 수는 없습니다.' : '발송지연 주문이 없습니다.') + fState('delay') +
+  why('발송지연 기준', '<p>위쪽 주문 목록은 결제 후 2영업일이 지난 주문을 지연으로 셉니다.</p><p>네이버와 카카오는 각 관리자 화면이 지연으로 표시한 주문만 가져옵니다. 위 목록과 같은 주문일 수 있지만 합치지 않습니다.</p>') + '</section>' : '') +
+  (F.orders === '전체' ? `<section><div class="head"><h2>네이버 · 카카오 미발송 <small>기한이 가까운 순</small></h2></div>` + table(['상품', '채널', '#결제', '#발송기한', '#남은 기간'], pendRows().map(x => [open_(x.id, fName(x)), e(x.ch), M.fmt(x.at), etaT(x.due), FD.soon(x) ? `<strong class="hot">${FD.dueText(x.due)}</strong>` : FD.dueText(x.due)]), FD.of('pending').some(s => s.okAt) ? '미발송 주문이 없습니다.' : '연결되지 않아 건수를 알 수 없습니다.') + fState('pending') + '</section>' : ''); },
+claims() { const l = m.C.filter(c => F.claims === '전체' || c.g === F.claims); return top_('취소·반품', '아직 끝나지 않은 건') +
   `<div class="head">${tabs('claims', [['전체', m.C.length], ...['취소', '반품', '교환'].map(t => [t, m.C.filter(c => c.g === t).length])])}</div>` +
-  table(['고객', '상품', '사유', '진행', '다음 할 일', '#접수'], l.map(c => [open_('c' + c.id, c.who || c.oid) + `<small>${c.g}, ${e(c.ch)}</small>`, e(nm(c.p)), e(c.reason), e(c.st) + (c.g === '반품' ? steps(CS, c.step) : ''), done.has('c' + c.id) ? '처리함' : c.act ? `<strong>${c.next}</strong>` : c.next, M.fmt(c.at)])) +
-  `<section><div class="head"><h2>채널 관리자 화면의 취소·반품 건수</h2></div>${fState('claims')}<p class="sample">네이버페이센터와 톡체크아웃은 진행 중인 건수만 받습니다. 어떤 주문인지는 각 관리자 화면에서 확인해 주세요. 위 카페24 목록과 같은 주문일 수 있고, 합치지 않습니다.</p></section>`; },
+  table(['고객', '구분', '상품', '사유', '진행', '다음 할 일', '#접수'], l.map(c => [open_('c' + c.id, c.who || c.oid), `${c.g} <span class="sub">${e(c.ch)}</span>`, e(nm(c.p)), e(c.reason), e(c.st) + (c.g === '반품' ? steps(CS, c.step) : ''), done.has('c' + c.id) ? '처리함' : c.act ? `<strong>${c.next}</strong>` : c.next, M.fmt(c.at)]), '진행 중인 취소·반품이 없습니다.') +
+  `<section><div class="head"><h2>네이버 · 카카오 <small>관리자 화면의 진행 중 건수</small></h2></div>${fState('claims')}<p class="sub">건수만 가져옵니다. 위 목록과 같은 주문일 수 있습니다.</p></section>`; },
 stock() { const all = prods(), low = all.filter(p => m.urgent(p, cover, LEAD)); const l = (F.stock === '전체' ? (find ? prods(true) : all) : low).filter(p => hit(m.P[p].code, nm(p)));
-  return top_('재고', '최근 7일 판매가 많은 순입니다. 판매가 없는 상품은 숨기며 검색하면 나옵니다. 남은재고는 현재고에서 아직 발송하지 않은 주문을 뺀 수량입니다', search('상품명, 상품코드')) +
+  return top_('재고', '많이 팔린 순. 최근 7일 판매가 없는 상품은 검색하면 나옵니다', search('상품명, 상품코드')) +
   `<div class="head">${tabs('stock', [['전체', all.length], ['지금 주문', low.length]])}${coverSel()}</div>` +
-  table(['상품', '#현재고', '#현주문', '#남은재고', '#7일 판매', '#오는 중', '#한국 도착', '#품절 예상', '#발주 마감', '#추가주문'], l.map(p => [open_('p' + p, nm(p)) + `<small>${e(m.P[p].code) || '재고 파일에 없는 상품'}</small>`, num(m.P[p].stock), m.need(p), m.left(p) < 0 ? `<span class="hot">${m.left(p)}</span>` : `<strong>${num(m.left(p))}</strong>`, m.P[p].week, comeT(p), m.inc(p) ? (m.inc(p).late ? '<span class="hot">늦어짐</span>' : etaG(m.inc(p))) : num(null), outT(p), byT(p), moreT(p)]), '설정에서 재고 파일을 올리면 여기에 나옵니다.') +
-  `<p class="sample">오는 중은 중국 구매 화면의 물량이며, 검수 전에는 그 상품의 지난 검수 결과로 셈한 예상 양품입니다. 한국 도착은 지난 GTK 신청 기록으로 셈한 추정입니다. 품절 예상은 최근 7일 판매 속도가 이어질 때 지금 남은재고가 떨어지는 날이고, 발주 마감은 오는 중인 물량까지 다 팔리기 ${LEAD}일 전입니다.</p>`; },
+  table(['상품', '#남은 재고', '#7일 판매', '재고 상태', '#품절 예상', '#오는 중', '#추가주문'], l.map(p => [open_('p' + p, nm(p)), `${m.left(p) < 0 ? `<span class="hot">${m.left(p)}</span>` : `<strong>${num(m.left(p))}</strong>`}${m.need(p) && m.P[p].stock != null ? `<small>재고 ${m.P[p].stock}, 주문 ${m.need(p)}</small>` : ''}`, m.P[p].week, m.left(p) == null ? '<span class="sub">재고 모름</span>' : meter(p), outT(p), m.inc(p) ? `${m.incq(p)}<small>${m.inc(p).late ? '<span class="hot">늦어짐</span>' : etaG(m.inc(p))}</small>` : num(null), addT(p) + (m.orderBy(p, cover, LEAD) ? `<small>${m.orderBy(p, cover, LEAD) <= M.dayKey(m.now) ? '<span class="hot">지금 주문</span>' : dS(m.orderBy(p, cover, LEAD)) + '까지'}</small>` : '')]), find ? '검색 결과가 없습니다.' : '설정에서 재고 파일을 올리면 여기에 나옵니다.') +
+  `<p class="key">${meterKey}</p>` +
+  why('계산 방법', `<p><b>남은 재고</b> 현재 재고에서 아직 발송하지 않은 주문을 뺀 수량</p><p><b>추가주문</b> ${cover}일과 도착 3주 동안 팔릴 양에서 남은 재고와 오는 중을 뺀 수량</p><p><b>오는 중</b> 검수 전이면 그 상품의 지난 양품률로 셈한 예상 수량, 도착일은 지난 GTK 기록으로 셈한 추정</p><p><b>품절 예상</b> 최근 7일 판매 속도가 이어질 때 남은 재고가 떨어지는 날</p>`); },
 china() { const k = m.G.filter(g => g.gtk), h = m.G.filter(g => !g.gtk);
-  return top_('중국 구매', '글로벌TOPK(GTK)에 신청한 파운드마레 상품입니다. 재고의 오는 중과 추가주문 계산에 들어갑니다', GT?.last_ok_at ? `<span class="sub">마지막 수집 ${M.fmt(GT.last_ok_at)}</span>` : '') + (gtkBad() ? `<p class="note hot">${e(gtkBad())}</p>` : '') +
-  table(['상품', '#신청', '#들어올 수량', '진행', '#한국 도착', '확인할 것', ''], k.map(g => [open_(g.id, nm(g.p)) + `<small>현재 재고 ${m.P[g.p].stock ?? '미연결'}</small>`, g.ordered, `<strong>${g.q}</strong><small>${g.sure ? '검수 끝' + (g.bad ? `, 불량 ${g.bad}` : '') : g.rate ? `예상, 지난 양품률 ${Math.round(g.rate * 100)}%` : '검수 전, 지난 기록 없음'}</small>`, gSt(g) + gBar(g), g.eta ? etaG(g) + '<small>추정</small>' : num(null), [gWarn(g), runT(g.p)].filter(Boolean).map(x => `<span class="hot">${e(x)}</span>`).join('<br>'), LIVE ? `<button class="btn" data-gact="${g.step === 3 ? 'received' : 'exclude'}" data-it="${g.it}">${g.step === 3 ? '입고 확인' : '계산에서 빼기'}</button>` : '']), GT ? 'GTK에서 오는 중인 파운드마레 상품이 없습니다.' : '아직 GTK 내역을 받은 적이 없습니다.') +
-  `<p class="sample">평일 13시와 19시 재고 동기화 뒤에 GTK 신청내역을 읽습니다. 바코드가 BA3A로 시작하는 상품만 가져오고 반품 신청한 수량은 뺍니다. 출고된 물량은 이지어드민 재고가 실제로 늘어난 것을 확인하면 자동으로 입고 처리되고, 확인되지 않으면 여기에 남습니다.</p>` +
-  (m.GR.length ? `<section><div class="head"><h2>입고 완료 <small>최근 ${Math.min(20, m.GR.length)}건</small></h2></div>${table(['상품', '#신청', '#입고 수량', '#신청일', '#출고일', '#입고 확인', ''], m.GR.slice(0, 20).map(g => [open_(g.id, nm(g.p)), g.ordered, g.q, dS(M.dayKey(g.applied)), g.ship ? dS(g.ship) : num(null), `${dS(M.dayKey(g.got))}<small>${g.by === 'manual' ? '직접 확인' : '재고로 확인'}</small>`, LIVE ? `<button class="btn" data-gact="undo" data-it="${g.it}">되돌리기</button>` : '']))}</section>` : '') +
-  (h.length ? `<section><div class="head"><h2>직접 적은 입고 예정</h2></div>${table(['상품', '#수량', '진행', '메모', '#도착 예정', ''], h.map(g => [open_(g.id, nm(g.p)) + `<small>현재 재고 ${m.P[g.p].stock ?? '미연결'}</small>`, g.q, GS[g.step] + steps(GS, g.step), e(g.note), etaT(g.eta), LIVE ? `<button class="btn" data-next="${g.rid}" data-step="${g.step}">${g.step < 4 ? '다음 단계' : '입고 완료'}</button>` : '']))}</section>` : '') +
-  (LIVE ? `<section><div class="head"><h2>입고 예정 직접 추가 <small>GTK를 거치지 않는 물량만</small></h2></div><form id="inc" class="form"><label>상품<input id="inc-name" list="plist" required placeholder="상품명"></label><datalist id="plist">${Object.values(m.P).map(p => `<option value="${e(p.name)}">`).join('')}</datalist><label>수량<input id="inc-qty" type="number" min="1" required></label><label>도착 예정일<input id="inc-eta" type="date"></label><label>메모<input id="inc-note"></label><button class="btn main">추가</button></form></section>` : ''); },
+  return top_('중국 구매', `글로벌TOPK(GTK)에 신청한 상품${GT?.last_ok_at ? `, ${M.fmt(GT.last_ok_at)} 수집` : ''}`) + (gtkBad() ? `<p class="note hot">${e(gtkBad())}</p>` : '') +
+  (m.G.length ? `<section class="card"><h2>도착 일정 <small>채운 막대는 한국으로 출고, 빈 막대는 추정</small></h2>${arrivals(m.G, new Set())}</section>` : '') +
+  table(['상품', '#들어올 수량', '진행', '#한국 도착', '확인할 것', ''], k.map(g => [open_(g.id, nm(g.p)), `<strong>${g.q}</strong><small>신청 ${g.ordered}${g.sure ? (g.bad ? `, 불량 ${g.bad}` : '') : g.rate ? `, 양품률 ${Math.round(g.rate * 100)}% 예상` : ', 검수 전'}</small>`, gSt(g) + gBar(g), g.eta ? etaG(g) : num(null), [gWarn(g), runT(g.p)].filter(Boolean).map(x => `<span class="hot">${e(x)}</span>`).join('<br>') || '<span class="sub">없음</span>', LIVE ? `<button class="btn" data-gact="${g.step === 3 ? 'received' : 'exclude'}" data-it="${g.it}">${g.step === 3 ? '입고 확인' : '계산에서 빼기'}</button>` : '']), GT ? 'GTK에서 오는 중인 파운드마레 상품이 없습니다.' : '아직 GTK 내역을 받은 적이 없습니다.') +
+  (h.length ? `<section><div class="head"><h2>직접 적은 입고 예정</h2></div>${table(['상품', '#수량', '진행', '메모', '#도착 예정', ''], h.map(g => [open_(g.id, nm(g.p)), g.q, GS[g.step] + steps(GS, g.step), e(g.note), etaT(g.eta), LIVE ? `<button class="btn" data-next="${g.rid}" data-step="${g.step}">${g.step < 4 ? '다음 단계' : '입고 완료'}</button>` : '']))}</section>` : '') +
+  (m.GR.length ? why(`입고 완료 ${Math.min(20, m.GR.length)}건`, table(['상품', '#입고 수량', '#신청일', '#출고일', '#입고 확인', ''], m.GR.slice(0, 20).map(g => [open_(g.id, nm(g.p)), `${g.q}<small>신청 ${g.ordered}</small>`, dS(M.dayKey(g.applied)), g.ship ? dS(g.ship) : num(null), `${dS(M.dayKey(g.got))}<small>${g.by === 'manual' ? '직접 확인' : '재고로 확인'}</small>`, LIVE ? `<button class="btn" data-gact="undo" data-it="${g.it}">되돌리기</button>` : '']))) : '') +
+  (LIVE ? why('입고 예정 직접 추가', `<p>GTK를 거치지 않는 물량만 적어 주세요.</p><form id="inc" class="form"><label>상품<input id="inc-name" list="plist" required placeholder="상품명"></label><datalist id="plist">${Object.values(m.P).map(p => `<option value="${e(p.name)}">`).join('')}</datalist><label>수량<input id="inc-qty" type="number" min="1" required></label><label>도착 예정일<input id="inc-eta" type="date"></label><label>메모<input id="inc-note"></label><button class="btn main">추가</button></form>`) : '') +
+  why('수집 기준', '<p>평일 13시와 19시에 GTK 신청내역을 읽습니다. 반품 신청한 수량은 뺍니다.</p><p>출고된 물량은 이지어드민 재고가 실제로 늘면 자동으로 입고 처리됩니다. 확인되지 않으면 여기에 남습니다.</p>'); },
 todo() { const open = todoL(), fin = T.filter(x => x.done).sort((a, b) => new Date(b.done) - new Date(a.done)), by = k => open.filter(x => x.st === k), k = Object.keys(TST).find(y => TST[y] === F.todo), l = (k === 'done' ? fin : k ? by(k) : open).filter(x => hit(x.body));
-  return top_('할 일', '슬랙의 해야 할 일 탭과 이어져 있습니다. 완료는 다음 수집 때 슬랙에도 반영되고, 마감일과 나머지 상태는 이 대시보드에만 저장됩니다', search('할 일 검색')) +
-  `<div class="head">${tabs('todo', [['전체', open.length], ['대기', by('wait').length], ['진행중', by('doing').length], ['보류', by('hold').length], ['완료', fin.length, '완료 (최근 2주)']])}<a class="btn" href="${SLACK}" target="_blank" rel="noopener">슬랙에서 열기</a></div><p class="sub">${TS?.last_ok_at ? `마지막 수집 ${M.fmt(TS.last_ok_at)}, 매일 09시부터 19시까지 30분마다` : '아직 슬랙에서 받은 적이 없습니다. 할 일이 없다는 뜻이 아닙니다.'}${TS && !TS.ok ? ` <span class="hot">최근 수집 실패: ${e(TS.message || '사유 없음')}</span>` : ''}</p>` +
-  (k === 'done' ? table(['할 일', '마감일', '완료', '상태'], l.map(x => [open_('t' + x.id, x.title), x.due ? etaT(x.due) : num(null), `${M.fmt(x.done)}<small>${x.by === 'dash' ? '대시보드에서' + (x.wait ? ', 슬랙 반영 대기' : '') : '슬랙에서'}</small>`, stSel(x)]), find ? '검색 결과가 없습니다.' : '최근 2주 동안 완료한 할 일이 없습니다.')
-    : table(['할 일', '마감일', '상태'], l.map(x => [open_('t' + x.id, x.title), dueBox(x), stSel(x)]), find ? '검색 결과가 없습니다.' : k ? `${F.todo} 상태인 할 일이 없습니다.` : '남은 할 일이 없습니다.')); },
+  return top_('할 일', '완료는 슬랙에도 반영되고, 마감일과 나머지 상태는 여기에만 저장됩니다', search('할 일 검색')) +
+  `<div class="head">${tabs('todo', [['전체', open.length], ['대기', by('wait').length], ['진행중', by('doing').length], ['보류', by('hold').length], ['완료', fin.length, '완료 (최근 2주)']])}<a class="btn" href="${SLACK}" target="_blank" rel="noopener">슬랙에서 열기</a></div>` +
+  (k === 'done' ? table(['할 일', '마감일', '완료', '상태'], l.map(x => [open_('t' + x.id, x.short), x.due ? etaT(x.due) : num(null), `${M.fmt(x.done)}<small>${x.by === 'dash' ? '대시보드에서' + (x.wait ? ', 슬랙 반영 대기' : '') : '슬랙에서'}</small>`, stSel(x)]), find ? '검색 결과가 없습니다.' : '최근 2주 동안 완료한 할 일이 없습니다.')
+    : table(['할 일', '마감일', '상태'], l.map(x => [open_('t' + x.id, x.short), dueBox(x, 1), stSel(x)]), find ? '검색 결과가 없습니다.' : k ? `${F.todo} 상태인 할 일이 없습니다.` : TS?.last_ok_at ? '남은 할 일이 없습니다.' : '아직 슬랙에서 받은 적이 없습니다. 할 일이 없다는 뜻이 아닙니다.')) +
+  `<p class="sub">${TS?.last_ok_at ? `${M.fmt(TS.last_ok_at)} 수집. 매일 09시~19시, 30분마다` : ''}${TS && !TS.ok ? ` <span class="hot">최근 수집 실패: ${e(TS.message || '사유 없음')}</span>` : ''}</p>`; },
 setup() {
   if (!LIVE) return top_('설정', '아직 서버를 연결하지 않아 예시 데이터로 보여 주고 있습니다') + `<p class="empty">config.js에 Supabase 주소와 공개 키를 넣으면 로그인 화면과 실제 데이터로 바뀝니다. 순서는 저장소의 README.md에 있습니다.</p>`;
   const alert = orderAlert();
@@ -324,30 +359,28 @@ function gotRows(rows) {
 // ---- 그리기
 function fit() {
   const w = innerWidth, h = innerHeight, tall = h > w && w > 700 && h >= 1400, R = document.documentElement.style;
-  const z = tall ? Math.min(2.4, Math.max(1, Math.min(w / 1000, h / 1660))) : w < 1120 ? 1 : Math.min(2, Math.max(.88, Math.min(w / 1560, h / 800)));
+  const z = tall ? Math.min(2.4, Math.max(1, Math.min(w / 1000, h / 1660))) : w < 1120 ? 1 : Math.min(2, Math.max(.88, Math.min(w / 1560, h / 940)));
   R.setProperty('--z', z.toFixed(3));
-  const n = $('#mast'); if (n && n.offsetHeight) R.setProperty('--nav', n.offsetHeight + 'px');
 }
 // 칸 높이에 다 들어가지 않는 목록은 줄 중간에서 자르지 않고, 들어가는 만큼만 보여 준 뒤 나머지 건수를 적습니다.
 function trim() {
+  const fixed = getComputedStyle($('#app')).display === 'flex';   // 높이를 고정한 화면에서만 줄인다
   document.querySelectorAll('main.now .pan').forEach(p => {
-    const l = p.querySelector('.list'); p.querySelector('.more')?.remove(); if (!l) return;
+    const l = p.querySelector('.list'); p.querySelector('.more')?.remove(); if (!l) return; [...l.children].forEach(k => k.hidden = false); if (!fixed) return; l.scrollTop = 0;
     const kids = [...l.children]; kids.forEach(k => k.hidden = false);
     if (l.scrollHeight <= l.clientHeight + 1) return;
     const more = document.createElement('a'); more.className = 'more'; more.href = p.querySelector('h2 a')?.getAttribute('href') || '#today'; more.textContent = '외 0건 더 보기'; p.append(more);
-    const bar = k => k?.classList.contains('steps'); let n = 0, i = kids.length - 1;
-    for (; i > 0 && l.scrollHeight > l.clientHeight + 1; i--) { kids[i].hidden = true; if (!bar(kids[i])) n++; }
-    if (i > 0 && bar(kids[i + 1])) { kids[i].hidden = true; n++; }
+    let n = 0; for (let i = kids.length - 1; i > 0 && l.scrollHeight > l.clientHeight + 1; i--) { kids[i].hidden = true; n++; }
     more.textContent = `외 ${n}건 더 보기`;
   });
 }
 function draw(keep) {
   const v = cur(); $('#app').hidden = false; $('#login').hidden = true;
-  const d = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(m.now);
-  $('#nav').innerHTML = '<b>업무 대시보드</b>' + Object.entries(V).map(([k, n]) => { const c = badge[k]?.(); return `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${n}${c ? `<span>${c}</span>` : ''}</a>`; }).join('') +
-    `<time>${LIVE ? '' : '예시 데이터, '}${d} ${M.fmt(m.now).split(' ')[1]} <button class="link" data-re>새로고침</button></time>`;
+  $('#nav').innerHTML = '<b class="logo">업무 대시보드</b><div class="menu">' + Object.entries(V).map(([k, n]) => { const c = badge[k]?.(); return `<a href="#${k}" title="${n}"${k === v ? ' aria-current="page"' : ''}>${ico(k)}<span>${n}</span>${c ? `<em${ACT.includes(k) ? ' class="act"' : ''}>${c}</em>` : ''}</a>`; }).join('') +
+    `</div><time><span>${LIVE ? '' : '예시, '}${M.fmt(m.now).split(' ')[1]} 기준</span><button class="ic" data-re title="새로고침" aria-label="새로고침"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" aria-hidden="true"><path d="M13 8a5 5 0 11-1.500-3.500M13 2.500v2.700h-2.700"/></svg></button></time>`;
   showSyncAlert();
-  $('#view').className = v === 'today' ? 'now' : '';
+  $('#app').classList.toggle('fit', v === 'today');
+  $('#view').className = v === 'today' ? 'now' : 'v-' + v;
   $('#view').innerHTML = S[v]() + (LIVE ? '' : '<p class="sample">주문, 금액, 이름, 재고는 모두 예시입니다.</p>');
   fit(); trim();
   if (!keep) { scrollTo(0, 0); $('#nav [aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' }); }
@@ -378,7 +411,7 @@ function detail(id) {
   else if (k === 'g') { const g = [...m.G, ...m.GR].find(x => x.id === id); if (!g) return; t = `${nm(g.p)} ${g.q}개`; to = 'GlobalTopK'; fin = false; const kd = v => v ? etaT(M.dayKey(v)) : '-';
     rows = g.gtk ? [['진행', g.got ? '한국 입고 확인' : gSt(g)], ...(gWarn(g) && !g.got ? [['확인할 것', gWarn(g)]] : []), ['신청 수량', g.ordered + '개'], ['들어올 수량', `${gQ(g)}${g.bad ? `, 불량 ${g.bad}개` : ''}`], ['신청일', kd(g.applied)], ['중국 창고 입고', kd(g.wh)], ['GTK 출고', kd(g.ship)], g.got ? ['한국 입고 확인', kd(g.got)] : ['한국 도착', g.eta ? etaG(g) + ' (추정)' : '예상일이 지남'], ['GTK 신청번호', g.gr], ['1688 주문번호', g.order || '-'], ...pRows(g.p)] : [['진행', GS[g.step]], ['메모', g.note || '없음'], ['도착 예정', etaT(g.eta)], ...pRows(g.p)]; }
   else if (k === 't') { const x = T.find(y => y.id === key); if (!x) return; t = x.title; b = x.body === x.title ? '' : x.body; to = '슬랙'; fin = false; foot = '완료하면 여기서 바로 빠지고, 다음 수집 때 슬랙에서도 완료됩니다. 마감일과 나머지 상태는 이 대시보드에만 저장됩니다.';
-    rows = [['상태', { html: stSel(x) }], ['마감일', { html: dueBox(x) + (x.due ? '<button class="link" data-nodue="' + e(x.id) + '">지우기</button>' : '') }], ['등록', M.fmt(x.at)], ...(x.done ? [['완료', `${M.fmt(x.done)}, ${x.by === 'dash' ? '대시보드' : '슬랙'}에서`]] : [])];
+    rows = [['상태', { html: stSel(x) }], ['마감일', { html: dueBox(x, 1) + (x.due ? '<button class="link" data-nodue="' + e(x.id) + '">지우기</button>' : '') }], ['등록', M.fmt(x.at)], ...(x.done ? [['완료', `${M.fmt(x.done)}, ${x.by === 'dash' ? '대시보드' : '슬랙'}에서`]] : [])];
     acts = `<button class="btn${x.done ? '' : ' main'}" data-todo="${e(x.id)}" data-on="${x.done ? '' : 1}">${x.done ? '되돌리기' : '완료'}</button>` + x.links.map(q => `<a class="btn" href="${e(q.url)}" target="_blank" rel="noopener">${e(q.text || '링크 열기')}</a>`).join('') + `<a class="btn" href="${SLACK}" target="_blank" rel="noopener">슬랙에서 열기</a>`; }
   else return;
   if (done.has(id)) fin = false;
@@ -415,10 +448,10 @@ document.addEventListener('click', async ev => {
     else if (d.undo) { await mark(d.undo, false); $('#toast').hidden = true; draw(1); }
     else if (d.open) detail(d.open);
     else if (d.to) { F[d.to] = d.v; location.hash = d.to; }
-    else if (d.f) { F[d.f] = d.f === 'sales' ? +d.v : d.v; draw(1); }
+    else if (d.f) { shown = 50; F[d.f] = d.f === 'sales' ? +d.v : d.v; draw(1); }
     else if ('close' in d) $('#dlg').close();
     else if ('re' in d) { await reload(1); toast(LIVE ? '새로 불러왔습니다.' : '예시 데이터라 바뀌는 내용이 없습니다.'); }
-    else if (d.day) $('#day').textContent = d.day;
+    else if ('shown' in d) { shown += 100; draw(1); }
     else if ('out' in d) { await sb.auth.signOut(); location.reload(); }
     else if ('c24' in d) { const { data, error } = await sb.functions.invoke('cafe24-auth', { method: 'POST', body: {} }); if (error) throw new Error(await fnErr(error)); location.href = data.url; }
     else if ('sync' in d) {
@@ -464,7 +497,6 @@ document.addEventListener('click', async ev => {
     else if (d.next) { const s = +d.step; const { error } = s < 4 ? await sb.from('incoming').update({ step: s + 1 }).eq('id', d.next) : await sb.from('incoming').delete().eq('id', d.next); if (error) throw error; await reload(1); toast(s < 4 ? '다음 단계로 옮겼습니다.' : '입고 완료로 지웠습니다. 재고 파일도 새로 올려 주세요.'); }
   } catch (err) { fail(err); b.disabled = false; }
 });
-document.addEventListener('mouseover', ev => { const b = ev.target.closest('[data-day]'); if (b && $('#day')) $('#day').textContent = b.dataset.day; });
 // 다시 그린 뒤에도 고르던 칸에 초점을 남깁니다.
 const back = (k, id) => [...($('#dlg').open ? $('#dlg') : document).querySelectorAll(`[data-${k}]`)].find(x => x.dataset[k] === id)?.focus({ preventScroll: true });
 for (const n of ['pointerdown', 'keydown']) document.addEventListener(n, () => touched = Date.now(), true);
@@ -490,7 +522,7 @@ document.addEventListener('submit', async ev => { ev.preventDefault();
       const { error } = await sb.from('incoming').insert({ code: p?.code || null, name, qty: +$('#inc-qty').value, eta: $('#inc-eta').value || null, note: $('#inc-note').value.trim() }); if (error) throw error; await reload(1); toast('입고 예정을 추가했습니다.'); }
     else if (ev.target.id === 'lform') { $('#lmsg').textContent = '확인 중'; const { error } = await sb.auth.signInWithPassword({ email: $('#lemail').value.trim(), password: $('#lpass').value }); if (error) $('#lmsg').textContent = '이메일이나 비밀번호가 맞지 않습니다.'; }
   } catch (err) { fail(err); } });
-addEventListener('hashchange', () => { find = ''; if (m) draw(); });
+addEventListener('hashchange', () => { find = ''; shown = 50; if (m) draw(); });
 addEventListener('resize', () => { fit(); trim(); }); fit();
 
 // ---- 시작
