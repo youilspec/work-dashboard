@@ -136,3 +136,10 @@ end $$;
 
 revoke all on function replace_stock(jsonb), dashboard_status(), is_member() from public, anon;
 grant execute on function replace_stock(jsonb), dashboard_status(), is_member() to authenticated;
+
+-- 표를 읽고 쓸 기본 권한. 누가 어떤 줄을 볼 수 있는지는 위의 정책이 정합니다.
+grant usage on schema public to authenticated, service_role;
+grant select on orders, order_items, stock to authenticated;
+grant select, insert, update, delete on incoming, done_marks to authenticated;
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;

@@ -222,7 +222,7 @@ async function start() {
     user = s?.user || null;
     if (!user) { $('#app').hidden = true; $('#login').hidden = false; return; }
     try { await load(); draw(); const h = new URLSearchParams(location.search).get('cafe24'); if (h) { history.replaceState(null, '', location.pathname + '#setup'); draw(); toast(h === 'ok' ? '카페24를 연결했습니다. "지금 수집"을 눌러 주세요.' : '카페24 연결에 실패했습니다: ' + h); } }
-    catch (err) { $('#app').hidden = true; $('#login').hidden = false; const no = /permission|denied|JWT/i.test(err.message || ''); if (no) sb.auth.signOut().catch(() => {}); $('#lmsg').textContent = no ? '이 계정은 볼 수 있는 권한이 없습니다.' : '불러오지 못했습니다: ' + (err.message || err); }
+    catch (err) { $('#app').hidden = true; $('#login').hidden = false; const no = /permission|denied|JWT/i.test(err.message || ''); if (no) sb.auth.signOut().catch(() => {}); $('#lmsg').textContent = no ? '이 계정은 볼 수 있는 권한이 없습니다. (' + (err.message || '') + ')' : '불러오지 못했습니다: ' + (err.message || err); }
   };
   let last; sb.auth.onAuthStateChange((_, s) => { const id = s?.user?.id || ''; if (id !== last) { last = id; setTimeout(() => enter(s), 0); } });
   setInterval(() => { if (user && !document.hidden && !$('#dlg').open && !pend && !document.activeElement?.matches('input,textarea,select')) reload(1); }, 5 * 6e4);
