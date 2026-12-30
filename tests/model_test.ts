@@ -139,3 +139,27 @@ Deno.test('미발송 주문은 발송기한이 오늘·내일이거나 지났을
   assertEquals(f.label(f.st['talkcheckout:claims'], 0).startsWith('재인증 필요'), true);
   assertEquals(f.label(f.st['talkcheckout:pending'], 0), '미연결');
 });
+
+// ---- 글로벌TOPK(GTK) 중국 구매
+const gt = (n: number, code: string, x: Record<string, unknown> = {}) => ({ it_code: 'IT' + String(2612000000000 + n), gr_code: 'GR' + n, barcode: 'BA3A' + code, name: '몰리 우븐 토트백 블랙', ordered: 100, qty: 100, bad: null, status: '입고대기', returned: false, excluded: false, present: true, applied_at: '2026-12-28T20:59:29+09:00', ...x });
+const bag = (n: number) => Array.from({ length: n }, (_, i) => o('G' + i, '2026-12-28T03:00:00Z', 'N30', {}, { product_name: '몰리 우븐 토트백' }));
+Deno.test('GTK 물량은 검수 전에는 지난 양품률로, 검수 뒤에는 확정 수량으로 세고 반품·제외·입고분은 뺀다', () => {
+  const m = M.build({ now, stock: [{ code: '19220', name: '몰리 우븐 토트백 블랙', qty: 74 }], orders: bag(51), gtk: [
+    gt(1, '19220', { ordered: 120, qty: 120, tracking: '1' }),
+    gt(2, '19220', { qty: 80, bad: 20, status: '출고완료', shipped_on: '2026-12-18', received_at: '2026-12-21T04:00:00Z' }),
+    gt(3, '19220', { returned: true }), gt(4, '19220', { excluded: true }),
+    gt(5, '19246', { name: '새 상품', qty: 100, bad: 10, status: '검수완료', wh_in_at: '2026-12-29T01:00:00Z' })] });
+  assertEquals(m.G.map((g: any) => [g.p, g.q, g.sure, g.step]).sort(), [['19220', 96, false, 1], ['x:새상품', 90, true, 2]]);
+  assertEquals(m.GR.length, 1);
+  assertEquals([m.incq('19220'), m.left('19220'), m.lasts('19220')], [96, 74, 23]);
+  assertEquals(m.more('19220', 30, 21), Math.ceil(51 / 7 * 51) - 74 - 96);
+  // 12/28 신청: 9~14일 뒤 출고, 출고 다음 날까지. 74개는 10일 뒤 떨어져 늦게 오면 약 3일 빈다
+  const g = m.inc('19220'); assertEquals([g.eta1, g.eta], ['2027-01-06', '2027-01-12']);
+  assertEquals(m.runout('19220'), { n: 10, day: '2027-01-09', gap: [0, 3] });
+  assertEquals(m.orderBy('19220', 30, 21), '2027-01-01');
+});
+Deno.test('GTK 도착 예상은 주말을 넘기고, 예상일이 지나면 도착일을 말하지 않는다', () => {
+  assertEquals(M.gtkEta({ shipped_on: '2027-01-08' }), ['2027-01-08', '2027-01-11']);
+  const m = M.build({ now, stock: [], orders: [], gtk: [gt(1, '19220', { status: '출고완료', shipped_on: '2026-12-24', bad: 0 }), gt(2, '19220', { present: false })] });
+  assertEquals(m.G.map((g: any) => [g.late, g.lost, g.eta]), [[false, true, '2027-01-12'], [true, false, null]]);
+});
