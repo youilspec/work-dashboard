@@ -1,0 +1,124 @@
+// 화면과 무관한 계산만 모은 파일입니다. 브라우저와 테스트에서 같이 씁니다.
+(function (g) {
+  const KST = 'Asia/Seoul', DAY = 864e5;
+  const LATE = 2;   // 결제 후 이 영업일 수를 넘기면 발송지연
+  const dayKey = d => new Date(d).toLocaleDateString('sv-SE', { timeZone: KST });
+  const kstMidnight = k => new Date(k + 'T00:00:00+09:00');
+  const weekday = k => new Date(kstMidnight(k).getTime() + 9 * 36e5).getUTCDay();
+
+  // from 다음 날부터 to 당일까지의 평일 수 (공휴일은 반영하지 않음)
+  function bizDays(from, to) {
+    let k = dayKey(from), n = 0; const end = dayKey(to);
+    while (k < end) { k = dayKey(kstMidnight(k).getTime() + DAY + 36e5); const w = weekday(k); if (w !== 0 && w !== 6) n++; }
+    return n;
+  }
+  function age(from, now) {
+    const m = Math.max(0, Math.floor((new Date(now) - new Date(from)) / 6e4));
+    return m < 60 ? m + '분' : m < 1440 ? Math.floor(m / 60) + '시간' : Math.floor(m / 1440) + '일';
+  }
+  function fmt(d) {
+    const p = {}; for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: KST, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(d))) p[x.type] = x.value;
+    return `${p.month}.${p.day} ${p.hour}:${p.minute}`;
+  }
+  function channel(id, name, market) {
+    const s = [id, name, market].join(' ').toLowerCase();
+    if (/naver|ncheckout|네이버/.test(s)) return '네이버';
+    if (/kakao|카카오/.test(s)) return '카카오';
+    const i = String(id || '').toLowerCase();
+    if (!i || ['cafe24', 'self', 'pc', 'mobile', 'mobile_d', 'mobile_web'].includes(i)) return '카페24';
+    return name || id;
+  }
+  // 카페24 주문상태 코드: N 정상, C 취소, R 반품, E 교환
+  function group(code) {
+    const c = String(code || '');
+    if (c[0] === 'C') return '취소'; if (c[0] === 'R') return '반품'; if (c[0] === 'E') return '교환';
+    if (c === 'N00') return '입금전'; if (c === 'N30') return '배송중'; if (c === 'N40' || c === 'N50') return '배송완료';
+    return '배송준비';
+  }
+  function claim(code) {
+    const t = code[0], n = +code.slice(1);
+    const fin = n === 40 || (t === 'C' && n >= 47);
+    const step = n <= 12 ? 0 : n === 30 ? 1 : (n === 13 || n === 31) ? 2 : 3;
+    const next = t === 'C' ? (n <= 12 ? '취소 승인' : '환불 처리')
+      : n <= 12 ? '접수 확인' : n === 30 ? '수거 대기' : step === 2 ? '입고 확인' : t === 'E' ? '교환 발송' : '환불 처리';
+    return { fin, step, next, act: n !== 30 };
+  }
+  const norm = s => String(s || '').toLowerCase().replace(/[\s\-_/()[\],.=:·]/g, '');
+  const optVals = v => String(v || '').split(/[,;]\s*/).map(x => x.includes('=') ? x.split('=').slice(1).join('=') : x).filter(Boolean).join(' ');
+
+  function build(raw) {
+    const now = new Date(raw.now || Date.now());
+    const P = {}, byBar = {}, byName = {};
+    for (const s of raw.stock || []) {
+      P[s.code] = { code: s.code, name: s.name, stock: s.qty, week: 0 };
+      if (s.barcode) byBar[s.barcode] = s.code;
+      byName[norm(s.name)] = s.code;
+    }
+    // 주문 상품을 재고 상품에 잇는 순서: 자체상품코드, 바코드, 상품명+옵션
+    const keyOf = (codes, name, opt) => {
+      for (const c of codes) if (c) { if (P[c] && P[c].stock != null) return c; if (byBar[c]) return byBar[c]; }
+      const full = (name + ' ' + optVals(opt)).trim(), n = norm(full);
+      if (byName[n]) return byName[n];
+      const k = 'x:' + n; if (!P[k]) P[k] = { code: '', name: full, stock: null, week: 0 }; return k;
+    };
+    const O = [], D = [], sales = {};
+    for (const o of raw.orders || []) {
+      const ch = channel(o.place_id, o.place_name, '');
+      const items = o.order_items || [];
+      if (o.paid && !o.canceled) { const k = dayKey(o.order_date); (sales[k] = sales[k] || {})[ch] = (sales[k][ch] || 0) + (+o.payment_amount || 0); }
+      for (const it of items) {
+        const g0 = group(it.status), g = o.canceled && !['취소', '반품', '교환'].includes(g0) ? '취소' : g0, p = keyOf([it.sku, it.product_code], it.product_name || '', it.option_value);
+        const b = g === '배송준비' && o.payment_date ? bizDays(o.payment_date, now) : 0;
+        if (o.paid && !['취소', '입금전'].includes(g) && now - new Date(o.order_date) < 7 * DAY) P[p].week += it.quantity;
+        O.push({ id: it.item_code, oid: o.order_id, at: o.order_date, pay: o.payment_date, who: o.buyer_name || '', p, q: it.quantity, ch, g,
+          code: it.status, st: it.status_text || g, ship: [it.carrier, it.tracking_no].filter(Boolean).join(' '), late: b > LATE ? b : 0,
+          sum: (+it.price || 0) * it.quantity, reason: it.claim_reason || '' });
+      }
+      if (!o.paid && !o.canceled && items.some(it => it.status === 'N00'))
+        D.push({ id: o.order_id, who: o.buyer_name || '', dep: o.depositor || '', amt: +o.payment_amount || 0, method: o.pay_method || '', at: o.order_date,
+          names: items.map(it => keyOf([it.sku, it.product_code], it.product_name || '', it.option_value)) });
+    }
+    O.sort((a, b) => new Date(b.at) - new Date(a.at)); D.sort((a, b) => new Date(a.at) - new Date(b.at));
+    const C = O.filter(o => ['취소', '반품', '교환'].includes(o.g)).filter(o => /^[CRE]/.test(o.code || '')).map(o => ({ ...o, ...claim(o.code) })).filter(c => !c.fin);
+    const G = (raw.incoming || []).map(r => ({ id: 'g' + r.id, rid: r.id, p: r.code && P[r.code] ? r.code : keyOf([r.code], r.name, ''), q: r.qty, eta: r.eta, step: r.step || 0, note: r.note || '' }))
+      .sort((a, b) => String(a.eta || '9').localeCompare(String(b.eta || '9')));
+    const chans = ['카페24', '네이버', '카카오']; for (const k in sales) for (const c in sales[k]) if (!chans.includes(c)) chans.push(c);
+    const days = []; const today = dayKey(now);
+    for (let i = 29; i >= 0; i--) {
+      const k = dayKey(kstMidnight(today).getTime() - i * DAY + 36e5), by = sales[k] || {};
+      days.push({ k, l: `${+k.slice(5, 7)}.${+k.slice(8)}`, w: '일월화수목금토'[weekday(k)], by, t: chans.reduce((s, c) => s + (by[c] || 0), 0) });
+    }
+    const need = p => O.reduce((s, o) => s + (o.p === p && o.g === '배송준비' ? o.q : 0), 0);
+    const left = p => P[p].stock == null ? null : P[p].stock - need(p);
+    const inc = p => G.find(x => x.p === p);
+    const incq = p => G.reduce((s, x) => s + (x.p === p ? x.q : 0), 0);
+    const perDay = p => P[p].week / 7;
+    // 추가주문 = (확보 기간 + 도착까지 걸리는 기간) 동안의 예상 판매 - 남은재고 - 입고 예정
+    const more = (p, cover, lead) => left(p) == null ? null : Math.max(0, Math.ceil(perDay(p) * (cover + lead) - 1e-9) - left(p) - incq(p));
+    const lasts = p => left(p) == null || !perDay(p) ? null : Math.max(0, Math.floor((left(p) + incq(p)) / perDay(p) + 1e-9));
+    const urgent = (p, cover, lead) => more(p, cover, lead) > 0 && lasts(p) != null && lasts(p) <= lead;
+    const paidToday = (raw.orders || []).filter(o => o.paid && !o.canceled && dayKey(o.order_date) === today).length;
+    return { now, P, O, D, C, G, days, chans, paidToday, need, left, inc, incq, more, lasts, urgent };
+  }
+
+  // 이지어드민 재고 파일(엑셀이나 붙여넣은 표)에서 열을 찾아 재고 목록으로 바꿉니다.
+  function guessStock(rows) {
+    const h = rows.findIndex(r => r.some(c => /상품명|품명/.test(String(c))));
+    if (h < 0) return null;
+    const head = rows[h].map(c => String(c || '').replace(/\s/g, ''));
+    const find = (...res) => { for (const re of res) { const i = head.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
+    return { head: h, cols: { code: find(/^상품코드$/, /상품코드|품목코드|코드/), barcode: find(/바코드/), name: find(/^상품명$/, /상품명|품명/), qty: find(/^(현재고|정상재고|가용재고|재고)$/, /현재고|정상재고|가용재고/, /재고/) } };
+  }
+  function stockRows(rows, head, cols) {
+    const out = [], seen = new Set();
+    for (const r of rows.slice(head + 1)) {
+      const name = String(r[cols.name] ?? '').trim(); if (!name) continue;
+      const code = String((cols.code >= 0 ? r[cols.code] : '') ?? '').trim() || name;
+      const qty = parseInt(String(r[cols.qty] ?? '').replace(/[,\s]/g, ''), 10);
+      if (!Number.isFinite(qty) || seen.has(code)) continue; seen.add(code);
+      out.push({ code, barcode: cols.barcode >= 0 ? String(r[cols.barcode] ?? '').trim() : '', name, qty });
+    }
+    return out;
+  }
+  g.DashModel = { build, bizDays, age, fmt, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+})(globalThis);

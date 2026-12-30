@@ -1,0 +1,6 @@
+# 두 함수는 스스로 권한을 확인합니다 (자동 수집은 비밀 값으로, 화면에서는 로그인 계정으로).
+[functions.cafe24-sync]
+verify_jwt = false
+
+[functions.cafe24-auth]
+verify_jwt = false

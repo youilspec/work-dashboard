@@ -1,0 +1,110 @@
+// 카페24와 주고받는 부분. 네트워크와 저장소를 밖에서 넣어 주므로 테스트할 수 있습니다.
+export interface Cfg { mallId: string; clientId: string; clientSecret: string; redirectUri: string; scope: string }
+export interface Token { access_token: string; refresh_token: string; expires_at: string; refresh_expires_at: string }
+export interface OrderRow { order_id: string; order_date: string; payment_date: string | null; paid: boolean; canceled: boolean; payment_amount: number; buyer_name: string; depositor: string; pay_method: string; place_id: string; place_name: string; synced_at: string }
+export interface ItemRow { item_code: string; order_id: string; product_code: string; sku: string; product_name: string; option_value: string; quantity: number; price: number; status: string; status_text: string; carrier: string; tracking_no: string; claim_reason: string }
+export interface Store {
+  getToken(): Promise<Token | null>;
+  saveToken(t: Token): Promise<void>;
+  upsert(orders: OrderRow[], items: ItemRow[]): Promise<void>;
+  log(ok: boolean, message: string, orders: number): Promise<void>;
+}
+type F = typeof fetch;
+export class Reauth extends Error {}
+
+const base = (c: Cfg) => `https://${c.mallId}.cafe24api.com/api/v2`;
+// 카페24는 시간대 없는 한국 시각을 줄 때가 있습니다.
+export const kst = (s: unknown): string | null => {
+  if (!s) return null;
+  const t = String(s).trim().replace(' ', 'T');
+  const d = new Date(/([zZ]|[+-]\d\d:?\d\d)$/.test(t) ? t : t + '+09:00');
+  return isNaN(+d) ? null : d.toISOString();
+};
+const ymd = (d: Date) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
+const str = (v: unknown) => v == null ? '' : Array.isArray(v) ? v.join(', ') : String(v);
+
+export function authorizeUrl(c: Cfg, state: string) {
+  const q = new URLSearchParams({ response_type: 'code', client_id: c.clientId, state, redirect_uri: c.redirectUri, scope: c.scope });
+  return `${base(c)}/oauth/authorize?${q}`;
+}
+async function tokenCall(c: Cfg, body: Record<string, string>, f: F): Promise<Token> {
+  const r = await f(`${base(c)}/oauth/token`, {
+    method: 'POST',
+    headers: { Authorization: 'Basic ' + btoa(`${c.clientId}:${c.clientSecret}`), 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    const why = `카페24 인증 실패 (${r.status}) ${j.error_description || j.error || ''}`.trim();
+    throw r.status === 400 || r.status === 401 ? new Reauth(why) : new Error(why);
+  }
+  return { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: kst(j.expires_at)!, refresh_expires_at: kst(j.refresh_token_expires_at)! };
+}
+export const exchangeCode = (c: Cfg, code: string, f: F = fetch) => tokenCall(c, { grant_type: 'authorization_code', code, redirect_uri: c.redirectUri }, f);
+
+export async function accessToken(s: Store, c: Cfg, f: F = fetch, now = new Date()): Promise<string> {
+  const t = await s.getToken();
+  if (!t) throw new Reauth('카페24가 아직 연결되지 않았습니다.');
+  if (+new Date(t.expires_at) - +now > 5 * 6e4) return t.access_token;
+  if (+new Date(t.refresh_expires_at) <= +now) throw new Reauth('카페24 연결이 만료되었습니다. 설정에서 다시 연결해 주세요.');
+  // 갱신하면 이전 갱신 토큰은 못 쓰게 되므로 받자마자 저장합니다.
+  const n = await tokenCall(c, { grant_type: 'refresh_token', refresh_token: t.refresh_token }, f);
+  await s.saveToken(n);
+  return n.access_token;
+}
+
+async function get(url: string, token: string, f: F, wait: (ms: number) => Promise<void>) {
+  for (let i = 0; ; i++) {
+    const r = await f(url, { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+    if (r.status === 429 && i < 4) { await wait(1500 * (i + 1)); continue; }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Reauth('카페24가 인증을 거절했습니다. 설정에서 다시 연결해 주세요.');
+    if (!r.ok) throw new Error(`카페24 주문 조회 실패 (${r.status}) ${j.error?.message || ''}`.trim());
+    return j;
+  }
+}
+// deno-lint-ignore no-explicit-any
+export async function fetchOrders(c: Cfg, token: string, from: Date, to: Date, f: F = fetch, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<any[]> {
+  const out = [], limit = 100;
+  for (let offset = 0; offset <= 15000; offset += limit) {
+    const q = new URLSearchParams({ start_date: ymd(from), end_date: ymd(to), embed: 'items', limit: String(limit), offset: String(offset) });
+    const j = await get(`${base(c)}/admin/orders?${q}`, token, f, wait);
+    const page = j.orders || [];
+    out.push(...page);
+    if (page.length < limit) break;
+  }
+  return out;
+}
+// deno-lint-ignore no-explicit-any
+export function mapOrder(o: any, now: Date): { order: OrderRow; items: ItemRow[] } {
+  const order: OrderRow = {
+    order_id: String(o.order_id), order_date: kst(o.order_date) ?? now.toISOString(), payment_date: kst(o.payment_date),
+    paid: o.paid === 'T' || o.paid === true, canceled: o.canceled === 'T' || o.canceled === true,
+    payment_amount: Number(o.payment_amount ?? o.actual_order_amount?.payment_amount ?? 0) || 0,
+    buyer_name: str(o.buyer?.name ?? o.billing_name), depositor: str(o.billing_name),
+    pay_method: str(o.payment_method_name ?? o.payment_method), place_id: str(o.order_place_id || o.market_id), place_name: str(o.order_place_name),
+    synced_at: now.toISOString(),
+  };
+  // deno-lint-ignore no-explicit-any
+  const items: ItemRow[] = (o.items || []).map((i: any) => ({
+    item_code: String(i.order_item_code), order_id: order.order_id, product_code: str(i.product_code),
+    sku: str(i.custom_variant_code || i.custom_product_code), product_name: str(i.product_name), option_value: str(i.option_value),
+    quantity: Number(i.quantity) || 1, price: Number(i.product_price ?? 0) + Number(i.option_price ?? 0) || 0,
+    status: str(i.order_status), status_text: str(i.status_text), carrier: str(i.shipping_company_name), tracking_no: str(i.tracking_no), claim_reason: str(i.claim_reason),
+  }));
+  return { order, items };
+}
+export async function sync(s: Store, c: Cfg, f: F = fetch, now = new Date(), days = 45, wait?: (ms: number) => Promise<void>): Promise<number> {
+  try {
+    const token = await accessToken(s, c, f, now);
+    const raw = await fetchOrders(c, token, new Date(+now - days * 864e5), now, f, wait);
+    const orders: OrderRow[] = [], items: ItemRow[] = [];
+    for (const o of raw) { const m = mapOrder(o, now); orders.push(m.order); items.push(...m.items); }
+    await s.upsert(orders, items);
+    await s.log(true, '', orders.length);
+    return orders.length;
+  } catch (e) {
+    await s.log(false, (e as Error).message, 0);
+    throw e;
+  }
+}

@@ -1,0 +1,42 @@
+// 서버를 연결하기 전에 화면을 볼 수 있게 하는 예시 데이터입니다. 실제 주문이 아닙니다.
+window.DASH_SAMPLE = function (now) {
+  const t = +now, ago = (d, h = 0) => new Date(t - d * 864e5 - h * 36e5).toISOString();
+  const cat = [['19124', '노엘 숄더백', '와인', 42800, 2], ['19125', '노엘 숄더백', '그레이', 42800, 14], ['19126', '노엘 숄더백', '다크브라운', 42800, 7],
+    ['19127', '노엘 숄더백', '블랙', 42800, 0], ['19128', '루나 하프문백', '블랙', 36800, 11], ['19129', '루나 하프문백', '브라운', 36800, 5], ['19130', '루나 하프문백', '레오파드', 36800, 1]];
+  const stock = cat.map(c => ({ code: c[0], barcode: 'BA3A' + c[0], name: `${c[1]} ${c[2]}`, qty: c[4] }));
+  const place = { 카페24: ['self', '쇼핑몰'], 네이버: ['NCHECKOUT', '네이버페이'], 카카오: ['kakao', '카카오톡 체크아웃'] };
+  const orders = []; let n = 0;
+  const add = (d, h, who, ci, q, ch, status, x = {}) => {
+    const c = cat[ci], id = `S${String(++n).padStart(4, '0')}`, paid = status !== 'N00';
+    orders.push({ order_id: id, order_date: ago(d, h), payment_date: paid ? ago(d, h - .1) : null, paid, canceled: false, payment_amount: c[3] * q,
+      buyer_name: who, depositor: x.dep ?? who, pay_method: paid ? '카드' : '무통장입금', place_id: place[ch][0], place_name: place[ch][1],
+      order_items: [{ item_code: id + '-01', order_id: id, product_code: 'P' + c[0], sku: '', product_name: c[1], option_value: '색상=' + c[2], quantity: q, price: c[3],
+        status, status_text: x.text || '', carrier: x.carrier || '', tracking_no: x.no || '', claim_reason: x.why || '' }] });
+  };
+  add(0, .5, '김*영', 0, 1, '네이버', 'N10'); add(0, 1, '박*진', 4, 1, '카페24', 'N10'); add(0, 1.7, '이*희', 6, 1, '카카오', 'N10');
+  add(0, 2.2, '정*아', 1, 1, '카페24', 'N00', { dep: '김*자' }); add(0, 3.3, '최*선', 3, 1, '네이버', 'N10'); add(0, 4, '한*경', 2, 2, '카페24', 'N10');
+  add(0, 5, '오*미', 0, 1, '카페24', 'N00'); add(0, 6.3, '윤*숙', 5, 1, '네이버', 'N20'); add(1, 2, '서*정', 6, 1, '네이버', 'N20');
+  add(1, 6, '강*은', 0, 1, '카카오', 'N30', { carrier: 'CJ대한통운', no: '5550001' }); add(1, 8, '문*라', 4, 1, '카페24', 'N00');
+  add(2, 5, '임*주', 2, 1, '네이버', 'N30', { carrier: 'CJ대한통운', no: '5550002' });
+  add(7, 1, '조*연', 3, 1, '네이버', 'N20'); add(7, 4, '신*혜', 3, 1, '카카오', 'N20'); add(8, 2, '배*순', 3, 1, '카페24', 'N20');
+  add(3, 3, '유*란', 4, 1, '네이버', 'R31', { text: '반품처리중 - 수거완료', why: '생각보다 작음' }); add(4, 2, '홍*기', 0, 1, '카페24', 'R30', { text: '반품처리중 - 수거전', why: '색상이 화면과 다름' });
+  add(1, 7, '권*하', 3, 1, '네이버', 'C00', { text: '취소신청', why: '배송 지연' }); add(0, 3, '송*지', 6, 1, '카페24', 'C00', { text: '취소신청', why: '다른 색으로 재주문' });
+  add(7, 6, '안*옥', 2, 1, '카카오', 'R34', { text: '반품처리중 - 환불전', why: '단순 변심' });
+  let s = 7; const rnd = m => (s = (s * 16807) % 2147483647) % m;
+  for (let d = 1; d < 30; d++) for (let i = 0, k = 2 + rnd(4); i < k; i++) add(d, 9 + rnd(12), '예*시', rnd(7), 1, ['카페24', '네이버', '네이버', '카카오'][rnd(4)], 'N40');
+  const eta = d => new Date(t + d * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
+  const incoming = [{ id: 1, code: '19127', name: '노엘 숄더백 블랙', qty: 40, eta: eta(3), step: 3, note: '인천 통관 중' },
+    { id: 2, code: '19130', name: '루나 하프문백 레오파드', qty: 20, eta: eta(7), step: 2, note: '이우 창고 도착, 출고 신청 필요' },
+    { id: 3, code: '19124', name: '노엘 숄더백 와인', qty: 30, eta: eta(10), step: 1, note: '판매자 발송 대기' },
+    { id: 4, code: '19128', name: '루나 하프문백 블랙', qty: 20, eta: eta(1), step: 4, note: '국내 택배 이동 중' }];
+  const Q = [{ id: 'q1', ch: '네이버', kind: '배송', who: '조*연', txt: '주문한 지 일주일인데 아직 배송준비중이에요. 언제 출발하나요?', age: '6시간', hot: 1 },
+    { id: 'q2', ch: '카카오', kind: '배송', who: '신*혜', txt: '선물이라 이번 주 안에 받아야 하는데 가능할까요?', age: '4시간', hot: 1 },
+    { id: 'q3', ch: '네이버', kind: '상품', who: '비공개', txt: '노엘 숄더백에 아이패드 11인치 들어가나요?', age: '3시간' },
+    { id: 'q4', ch: '카카오', kind: '교환', who: '강*은', txt: '와인 말고 그레이로 바꾸고 싶어요. 이미 출발했나요?', age: '2시간' },
+    { id: 'q5', ch: '네이버', kind: '상품', who: '비공개', txt: '루나 하프문백 끈 길이 조절되나요?', age: '40분' }];
+  const Msg = [{ id: 'm1', ch: '카카오톡', who: '물류 담당', sum: '내일은 오후 2시에 출고 마감. 급한 건은 오전에 전달', todo: '급한 주문 오전 전달', at: '14:05' },
+    { id: 'm2', ch: '메일', who: '카드사 정산팀', sum: '이번 주 정산서 발송. 다음 주 월요일 입금 예정', todo: '', at: '11:20' },
+    { id: 'm3', ch: '카카오톡', who: '촬영 스튜디오', sum: '다음 주 촬영 날짜를 골라 달라는 요청', todo: '날짜 회신', at: '10:48' },
+    { id: 'm4', ch: '메일', who: '중국 공급처', sum: '노엘 블랙 추가 생산은 열흘 뒤부터 가능', todo: '추가 수량 결정', at: '09:12' }];
+  return { raw: { now, orders, stock, incoming }, Q, Msg };
+};
