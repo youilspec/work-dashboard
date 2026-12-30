@@ -165,3 +165,16 @@ Deno.test('GTK 도착 예상은 주말을 넘기고, 예상일이 지나면 도�
   const m = M.build({ now, stock: [], orders: [], gtk: [gt(1, '19220', { status: '출고완료', shipped_on: '2026-12-24', bad: 0 }), gt(2, '19220', { present: false })] });
   assertEquals(m.G.map((g: any) => [g.late, g.lost, g.eta]), [[false, true, '2027-01-12'], [true, false, null]]);
 });
+
+// ---- 할일(슬랙)
+Deno.test('할일은 첫 줄을 제목으로, (~1/3)을 기한으로 읽고 해를 넘겨도 맞춘다', () => {
+  const l = M.todos([
+    { id: 'Sa01', body: '날짜 회신', created_at: '2026-12-29T03:00:00Z' },
+    { id: 'Sa02', body: '세금계산서 2건(A-1) 승인 (~1/3) (메일 링크)', links: [{ text: '메일 링크', url: 'https://mail.google.com/x' }, { text: '나쁜 링크', url: 'javascript:alert(1)' }], created_at: '2026-12-29T04:00:00Z' },
+    { id: 'Sa03', body: '송금 필요\n청구키: PM1', created_at: '2026-12-30T01:00:00Z' },
+    { id: 'Sa04', body: '급여 확정 (~12/30)', created_at: '2026-12-24T01:00:00Z' },
+    { id: 'Sa05', body: '지난 일 (~12/1)', created_at: '2026-12-02T01:00:00Z', done_at: '2026-12-29T01:00:00Z', done_by: 'dash', want: 'done' }], now);
+  assertEquals(l.map((x: any) => [x.id, x.title, x.due, x.hot]), [['Sa05', '지난 일', '2026-12-01', false], ['Sa04', '급여 확정', '2026-12-30', true], ['Sa02', '세금계산서 2건(A-1) 승인', '2027-01-03', false], ['Sa03', '송금 필요', null, false], ['Sa01', '날짜 회신', null, false]]);
+  assertEquals(l[2].links.map((x: any) => x.url), ['https://mail.google.com/x']);
+  assertEquals([l[0].by, l[0].wait], ['dash', 'done']);
+});
