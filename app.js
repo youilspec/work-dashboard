@@ -9,13 +9,25 @@ let sb = null, user = null, m = null, Q = [], FD = M.feed([], [], new Date()), M
 const done = new Set();
 const F = { orders: '전체', claims: '전체', ask: '전체', ch: '전체', msg: '전체', stock: '전체', sales: 14 };
 const V = { today: '오늘', sales: '매출', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소·반품', stock: '재고', china: '중국 구매', msg: '메시지', setup: '설정' };
-const CS = ['접수', '수거 중', '검수', '환불'], GS = ['신청', '구매 완료', '중국 창고 입고', '출고·통관', '국내 배송'];
+const CS = ['접수', '수거 중', '검수', '환불'], GS = ['신청', '구매 완료', '중국 창고 입고', '출고·통관', '국내 배송'], GK = ['신청', '중국 내 배송', '중국 창고 검수', '한국으로 출고', '한국 입고'];
 const cur = () => V[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
 const live = (a, f) => a.filter(x => !done.has(f(x)));
 const nm = p => m.P[p].name;
 const num = v => v == null ? '<span class="sub">-</span>' : v;
 const etaT = d => d ? `${+d.slice(5, 7)}.${+d.slice(8)} (${'일월화수목금토'[new Date(d + 'T00:00:00Z').getUTCDay()]})` : '미정';
 const soon = '아직 연결하지 않았습니다.';
+// 중국 구매: 직접 적은 건(GS)과 GTK에서 읽어 온 건(GK, 도착일은 추정 구간)을 같이 보여 줍니다.
+let GT = null;   // GTK 마지막 수집 상태
+const dS = d => `${+d.slice(5, 7)}.${+d.slice(8)}`;
+const etaG = g => !g.eta ? '미정' : g.eta1 && g.eta1 !== g.eta ? `${dS(g.eta1)}~${dS(g.eta)}` : etaT(g.eta);
+const gSt = g => (g.gtk ? GK : GS)[g.step], gBar = g => steps(g.gtk ? GK : GS, g.step);
+const gQ = g => g.gtk ? `${g.sure ? '양품' : '예상 양품'} ${g.q}개` : `${g.q}개`;
+const gWarn = g => !g.gtk ? '' : g.late ? (g.step === 3 ? '출고됐지만 입고 미확인' : `예상(${dS(g.due)})보다 늦음`) : g.lost ? 'GTK 목록에서 사라짐' : m.P[g.p].stock == null ? '재고 연결 필요' : '';
+const runT = p => { const r = m.runout(p); if (!r) return ''; if (!r.gap || !r.gap[1]) return ''; return r.gap[0] === r.gap[1] ? `도착 전 약 ${r.gap[1]}일 품절` : `도착 전 ${r.gap[0]}~${r.gap[1]}일 품절`; };
+const outT = p => { const r = m.runout(p); return !r ? num(null) : (m.left(p) <= 0 ? '<span class="hot">품절</span>' : r.n < 1 ? '<span class="hot">오늘</span>' : dS(r.day)) + (runT(p) ? `<small class="hot">${runT(p)}</small>` : ''); };
+const byT = p => { const d = m.orderBy(p, cover, LEAD); return !d ? num(null) : d <= M.dayKey(m.now) ? '<span class="hot">지금</span>' : dS(d); };
+const comeT = p => { const l = m.G.filter(g => g.p === p); if (!l.length) return num(null); const o = l.reduce((s, g) => s + (g.gtk && !g.sure ? g.ordered : 0), 0); return m.incq(p) + (o ? `<small>신청 ${o}</small>` : ''); };
+const gtkBad = () => GT && !GT.ok ? `GTK 수집 실패: ${GT.message || '사유 없음'}${GT.last_ok_at ? ` (${M.fmt(GT.last_ok_at)} 내용)` : ''}` : GT && Date.now() - Date.parse(GT.last_ok_at) > 3 * 864e5 ? `GTK 내역이 ${M.fmt(GT.last_ok_at)} 이후 갱신되지 않았습니다` : '';
 const QSRC = '카페24 Q&A', QDAYS = 30;
 const qOpen = () => LIVE ? Q.filter(q => q.status === 'N').reverse() : live(Q, q => q.id);
 const qNote = () => !LIVE || qi.connected ? '' : qi.last_ok_at
@@ -81,7 +93,7 @@ function inquiryAlert() {
 
 // ---- 데이터 불러오기
 async function load() {
-  if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); FD = M.feed(s.feed.items, s.feed.states, m.now); TX = s.feed.texts; Msg = s.Msg; return; }
+  if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); GT = s.gtkState || null; FD = M.feed(s.feed.items, s.feed.states, m.now); TX = s.feed.texts; Msg = s.Msg; return; }
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
   const all = async q => { const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await q().range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; } };
   const one = async q => { const { data, error } = await q; if (error) throw error; return data; };
@@ -93,7 +105,10 @@ async function load() {
   info = (Array.isArray(st) ? st[0] : st) || {};
   if (info.last_ok && info.last_run) lastSuccess = info.last_run;
   savedAt = orders.reduce((at, o) => Math.max(at, Date.parse(o.synced_at) || 0), 0);
-  m = M.build({ now: new Date(), orders, stock, incoming }); Msg = [];
+  // GTK 자리를 읽지 못하면 직접 적은 입고 예정만 씁니다.
+  let gtk = []; GT = null;
+  try { const [items, gs] = await Promise.all([all(() => sb.from('gtk_items').select('*').order('it_code')), one(sb.from('gtk_state').select('*'))]); gtk = items; GT = gs[0] || null; } catch { GT = { ok: false, message: 'GTK 내역을 불러오지 못함' }; }
+  m = M.build({ now: new Date(), orders, stock, incoming, gtk }); Msg = [];
   // 카페24 상품 Q&A. 표나 권한이 아직 없으면 주문 화면은 그대로 두고 이 칸만 미연결로 둡니다.
   try {
     const [rows, qs] = await Promise.all([all(() => sb.from('inquiries').select('board_no, article_no, reply_status, created_at, product_no, secret, synced_at').order('created_at').order('board_no').order('article_no')), one(sb.rpc('inquiry_status'))]);
@@ -170,10 +185,10 @@ today() {
 <div class="grid">
 ${pan('deposit', '입금확인', d.length, d.map(x => it('d' + x.id, `${x.who} ${won(x.amt)}원`, x.dep && x.dep !== x.who ? `입금자명 ${x.dep}` : x.names.map(nm).join(', '), M.age(x.at, m.now), 0, 1)).join(''))}
 ${pan('ask', '고객문의', qNote() && !FD.of('inquiry').some(s => s.okAt) ? '' : (qNote() ? 0 : q.length) + cq.length, (qNote() && q.length ? `<p class="none">${e(qNote())}</p>` : '') + q.map(x => it(x.id, x.txt, qSub(x), x.age, x.hot, !LIVE, x.ch)).join('') + cq.map(x => it(x.id, fName(x), [x.cat && x.cat + '문의', x.product && x.title, '끝번호 ' + x.tail].filter(Boolean).join(', '), M.age(x.at, m.now), m.now - new Date(x.at) > 864e5, 1, x.ch)).join(''), 0, `<small class="scope">${LIVE ? `카페24 ${qNote() ? '확인 불가' : q.length} · ` : '약 2주 · '}${fSum('inquiry')}</small>`, qNote() || (FD.of('inquiry').some(s => s.okAt) ? '답변할 문의가 없습니다.' : LIVE ? `카페24 최근 ${QDAYS}일 미답변 문의가 없습니다. 네이버와 카카오는 연결 전이라 알 수 없습니다.` : '연결된 채널이 없어 건수를 알 수 없습니다.'))}
-${pan('orders', '발송지연', l.length, l.map(o => it('o' + o.id, `${o.who} · ${nm(o.p)}`, `재고 ${m.P[o.p].stock ?? '미연결'}${m.inc(o.p) ? ', 입고 ' + etaT(m.inc(o.p).eta) : ''}`, o.late + '영업일', 1, 1, o.ch)).join('') + cl.map(x => it(x.id, fName(x), `${x.to} 화면 기준${x.due ? ', 발송기한 ' + etaT(x.due) : ''}, 끝번호 ${x.tail}`, '결제 ' + M.age(x.at, m.now), 1, 1, x.ch)).join('') + soonRows().map(x => it(x.id, fName(x), `${x.to} 화면의 발송기한 ${etaT(x.due)}, 끝번호 ${x.tail}`, FD.dueText(x.due), 1, 1, x.ch)).join(''), l.length, `<small class="scope">지연: ${fSum('delay')} / 기한 임박: ${fSoon()}</small>`)}
+${pan('orders', '발송지연', l.length, l.map(o => it('o' + o.id, `${o.who} · ${nm(o.p)}`, `재고 ${m.P[o.p].stock ?? '미연결'}${m.inc(o.p) ? ', 입고 ' + etaG(m.inc(o.p)) : ''}`, o.late + '영업일', 1, 1, o.ch)).join('') + cl.map(x => it(x.id, fName(x), `${x.to} 화면 기준${x.due ? ', 발송기한 ' + etaT(x.due) : ''}, 끝번호 ${x.tail}`, '결제 ' + M.age(x.at, m.now), 1, 1, x.ch)).join('') + soonRows().map(x => it(x.id, fName(x), `${x.to} 화면의 발송기한 ${etaT(x.due)}, 끝번호 ${x.tail}`, FD.dueText(x.due), 1, 1, x.ch)).join(''), l.length, `<small class="scope">지연: ${fSum('delay')} / 기한 임박: ${fSoon()}</small>`)}
 ${pan('claims', '취소·반품', c.length, c.map(x => it('c' + x.id, `${x.who} · ${nm(x.p)}`, [x.st, x.reason].filter(Boolean).join(', '), x.next, 0, x.act, x.ch)).join(''), 0, `<small class="scope">관리자 화면: ${fClaim()}</small>`)}
 ${pan('stock', '재고', low ? `지금 주문 ${low}` : '주문할 상품 없음', ps.length ? `<div class="st sub"><span>상품</span><span>현재<br>재고</span><span>현재<br>주문</span><span>남은<br>재고</span><span>7일<br>판매</span><span>추가<br>주문</span></div>` + ps.map(p => `<button class="st" data-open="p${e(p)}"><strong>${e(nm(p))}</strong><span>${num(m.P[p].stock)}</span><span>${m.need(p)}</span><span class="${m.left(p) < 0 ? 'hot' : ''}">${num(m.left(p))}</span><span>${m.P[p].week}</span><span>${moreT(p)}</span></button>`).join('') : '', low, coverSel(1), Object.keys(m.P).length ? '최근 7일 판매한 상품이 없습니다.' : '설정에서 재고 파일을 올려 주세요.')}
-${pan('china', '중국 구매', m.G.length, m.G.map(g => it(g.id, `${nm(g.p)} ${g.q}개`, [GS[g.step], g.note].filter(Boolean).join(', '), etaT(g.eta)) + steps(GS, g.step)).join(''), 0, '', '입고 예정이 없습니다.')}
+${pan('china', '중국 구매', m.G.length, [...m.G].sort((a, b) => (runT(b.p) || gWarn(b) ? 1 : 0) - (runT(a.p) || gWarn(a) ? 1 : 0)).map(g => it(g.id, `${nm(g.p)} ${g.q}개`, [gWarn(g) || runT(g.p), gSt(g), g.note].filter(Boolean).join(', '), etaG(g), runT(g.p) || g.late) + gBar(g)).join(''), 0, gtkBad() ? `<small class="scope hot">${e(gtkBad())}</small>` : '', '입고 예정이 없습니다.')}
 ${pan('msg', '메시지', LIVE ? '' : ms.length, ms.map(x => it(x.id, x.who, x.sum, x.ch === '카카오톡' ? '카톡' : '메일', 0, 1)).join(''), 0, '', LIVE ? soon : '새 메시지가 없습니다.')}
 ${pan('orders', '최근 주문', m.O.length, m.O.slice(0, 40).map(o => `<button class="st od" data-open="o${e(o.id)}"><span class="who">${e(o.who)}</span><strong>${e(nm(o.p))}${o.q > 1 ? ' ' + o.q + '개' : ''}</strong>${tag(o.ch)}<span class="sub">${e(o.g)}</span></button>`).join(''), 0, '', '주문이 없습니다.')}
 </div>`; },
@@ -204,10 +219,15 @@ claims() { const l = m.C.filter(c => F.claims === '전체' || c.g === F.claims);
 stock() { const all = prods(), low = all.filter(p => m.urgent(p, cover, LEAD)); const l = (F.stock === '전체' ? (find ? prods(true) : all) : low).filter(p => hit(m.P[p].code, nm(p)));
   return top_('재고', '최근 7일 판매가 많은 순입니다. 판매가 없는 상품은 숨기며 검색하면 나옵니다. 남은재고는 현재고에서 아직 발송하지 않은 주문을 뺀 수량입니다', search('상품명, 상품코드')) +
   `<div class="head">${tabs('stock', [['전체', all.length], ['지금 주문', low.length]])}${coverSel()}</div>` +
-  table(['상품', '#현재고', '#현주문', '#남은재고', '#7일 판매', '#추가주문', '#소진 예상', '입고 예정'], l.map(p => [open_('p' + p, nm(p)) + `<small>${e(m.P[p].code) || '재고 파일에 없는 상품'}</small>`, num(m.P[p].stock), m.need(p), m.left(p) < 0 ? `<span class="hot">${m.left(p)}</span>` : `<strong>${num(m.left(p))}</strong>`, m.P[p].week, moreT(p), m.lasts(p) == null ? num(null) : m.lasts(p) + '일 뒤', m.inc(p) ? `${etaT(m.inc(p).eta)}, ${m.incq(p)}개` : '없음']), '설정에서 재고 파일을 올리면 여기에 나옵니다.'); },
-china() { return top_('중국 구매', 'GlobalTopK에 신청한 건을 적어 두면 재고의 추가주문 계산에 반영됩니다') +
-  table(['상품', '#수량', '진행', '메모', '#도착 예정', ''], m.G.map(g => [open_(g.id, nm(g.p)) + `<small>현재 재고 ${m.P[g.p].stock ?? '미연결'}</small>`, g.q, GS[g.step] + steps(GS, g.step), e(g.note), etaT(g.eta), LIVE ? `<button class="btn" data-next="${g.rid}" data-step="${g.step}">${g.step < 4 ? '다음 단계' : '입고 완료'}</button>` : '']), '입고 예정이 없습니다.') +
-  (LIVE ? `<section><div class="head"><h2>입고 예정 추가</h2></div><form id="inc" class="form"><label>상품<input id="inc-name" list="plist" required placeholder="상품명"></label><datalist id="plist">${Object.values(m.P).map(p => `<option value="${e(p.name)}">`).join('')}</datalist><label>수량<input id="inc-qty" type="number" min="1" required></label><label>도착 예정일<input id="inc-eta" type="date"></label><label>메모<input id="inc-note"></label><button class="btn main">추가</button></form></section>` : ''); },
+  table(['상품', '#현재고', '#현주문', '#남은재고', '#7일 판매', '#오는 중', '#한국 도착', '#품절 예상', '#발주 마감', '#추가주문'], l.map(p => [open_('p' + p, nm(p)) + `<small>${e(m.P[p].code) || '재고 파일에 없는 상품'}</small>`, num(m.P[p].stock), m.need(p), m.left(p) < 0 ? `<span class="hot">${m.left(p)}</span>` : `<strong>${num(m.left(p))}</strong>`, m.P[p].week, comeT(p), m.inc(p) ? (m.inc(p).late ? '<span class="hot">늦어짐</span>' : etaG(m.inc(p))) : num(null), outT(p), byT(p), moreT(p)]), '설정에서 재고 파일을 올리면 여기에 나옵니다.') +
+  `<p class="sample">오는 중은 중국 구매 화면의 물량이며, 검수 전에는 그 상품의 지난 검수 결과로 셈한 예상 양품입니다. 한국 도착은 지난 GTK 신청 기록으로 셈한 추정입니다. 품절 예상은 최근 7일 판매 속도가 이어질 때 지금 남은재고가 떨어지는 날이고, 발주 마감은 오는 중인 물량까지 다 팔리기 ${LEAD}일 전입니다.</p>`; },
+china() { const k = m.G.filter(g => g.gtk), h = m.G.filter(g => !g.gtk);
+  return top_('중국 구매', '글로벌TOPK(GTK)에 신청한 파운드마레 상품입니다. 재고의 오는 중과 추가주문 계산에 들어갑니다', GT?.last_ok_at ? `<span class="sub">마지막 수집 ${M.fmt(GT.last_ok_at)}</span>` : '') + (gtkBad() ? `<p class="note hot">${e(gtkBad())}</p>` : '') +
+  table(['상품', '#신청', '#들어올 수량', '진행', '#한국 도착', '확인할 것', ''], k.map(g => [open_(g.id, nm(g.p)) + `<small>현재 재고 ${m.P[g.p].stock ?? '미연결'}</small>`, g.ordered, `<strong>${g.q}</strong><small>${g.sure ? '검수 끝' + (g.bad ? `, 불량 ${g.bad}` : '') : g.rate ? `예상, 지난 양품률 ${Math.round(g.rate * 100)}%` : '검수 전, 지난 기록 없음'}</small>`, gSt(g) + gBar(g), g.eta ? etaG(g) + '<small>추정</small>' : num(null), [gWarn(g), runT(g.p)].filter(Boolean).map(x => `<span class="hot">${e(x)}</span>`).join('<br>'), LIVE ? `<button class="btn" data-gact="${g.step === 3 ? 'received' : 'exclude'}" data-it="${g.it}">${g.step === 3 ? '입고 확인' : '계산에서 빼기'}</button>` : '']), GT ? 'GTK에서 오는 중인 파운드마레 상품이 없습니다.' : '아직 GTK 내역을 받은 적이 없습니다.') +
+  `<p class="sample">평일 13시와 19시 재고 동기화 뒤에 GTK 신청내역을 읽습니다. 바코드가 BA3A로 시작하는 상품만 가져오고 반품 신청한 수량은 뺍니다. 출고된 물량은 이지어드민 재고가 실제로 늘어난 것을 확인하면 자동으로 입고 처리되고, 확인되지 않으면 여기에 남습니다.</p>` +
+  (m.GR.length ? `<section><div class="head"><h2>입고 완료 <small>최근 ${Math.min(20, m.GR.length)}건</small></h2></div>${table(['상품', '#신청', '#입고 수량', '#신청일', '#출고일', '#입고 확인', ''], m.GR.slice(0, 20).map(g => [open_(g.id, nm(g.p)), g.ordered, g.q, dS(M.dayKey(g.applied)), g.ship ? dS(g.ship) : num(null), `${dS(M.dayKey(g.got))}<small>${g.by === 'manual' ? '직접 확인' : '재고로 확인'}</small>`, LIVE ? `<button class="btn" data-gact="undo" data-it="${g.it}">되돌리기</button>` : '']))}</section>` : '') +
+  (h.length ? `<section><div class="head"><h2>직접 적은 입고 예정</h2></div>${table(['상품', '#수량', '진행', '메모', '#도착 예정', ''], h.map(g => [open_(g.id, nm(g.p)) + `<small>현재 재고 ${m.P[g.p].stock ?? '미연결'}</small>`, g.q, GS[g.step] + steps(GS, g.step), e(g.note), etaT(g.eta), LIVE ? `<button class="btn" data-next="${g.rid}" data-step="${g.step}">${g.step < 4 ? '다음 단계' : '입고 완료'}</button>` : '']))}</section>` : '') +
+  (LIVE ? `<section><div class="head"><h2>입고 예정 직접 추가 <small>GTK를 거치지 않는 물량만</small></h2></div><form id="inc" class="form"><label>상품<input id="inc-name" list="plist" required placeholder="상품명"></label><datalist id="plist">${Object.values(m.P).map(p => `<option value="${e(p.name)}">`).join('')}</datalist><label>수량<input id="inc-qty" type="number" min="1" required></label><label>도착 예정일<input id="inc-eta" type="date"></label><label>메모<input id="inc-note"></label><button class="btn main">추가</button></form></section>` : ''); },
 msg() { const l = live(Msg, x => x.id); return top_('메시지', '업무 카카오톡과 메일을 요약해 모읍니다') + (LIVE ? `<p class="empty">${soon} 슬랙의 정리 글이 올라오는 채널을 확인한 뒤 붙입니다.</p>` :
   `<div class="head">${tabs('msg', [['전체', l.length], ...['카카오톡', '메일'].map(c => [c, l.filter(x => x.ch === c).length])])}</div>` + (l.filter(x => F.msg === '전체' || x.ch === F.msg).map(msgRow).join('') || '<p class="empty">새 메시지가 없습니다.</p>')); },
 setup() {
@@ -225,6 +245,10 @@ setup() {
 <p class="sub">두 관리자 화면에서 읽은 결과를 정해진 형식으로 아래 칸에 붙여 넣으면 저장합니다. 고객 이름, 아이디, 연락처, 주소가 들어 있으면 받지 않습니다. 문의와 답변 본문은 등록된 계정만 볼 수 있는 곳에 둡니다. 보존 정책이 정해지기 전이라 자동으로도, 화면에서도 지우지 않습니다. 형식은 저장소의 docs/channel-feed.md에 있습니다.</p>
 <textarea id="cfeed" rows="4" placeholder='{"version":1,"run_at":"…","sections":[…]}' aria-label="채널 수집 결과"></textarea>
 <div class="acts"><button class="btn" data-cfeed>수집 결과 넣기</button></div><div id="cres" class="sub" role="status"></div></section>
+<section><div class="head"><h2>중국 구매(GTK)</h2><span class="sub">${GT?.last_ok_at ? `마지막 수집 ${M.fmt(GT.last_ok_at)}, 파운드마레 ${GT.count}줄` : '아직 받은 적이 없습니다'}</span></div>
+${gtkBad() ? `<p class="hot">${e(gtkBad())}</p>` : ''}<p class="sub">재고 동기화 루틴이 GTK 신청내역을 읽어 아래 칸에 넣습니다. 직접 넣을 일은 없습니다.</p>
+<textarea id="gfeed" rows="2" placeholder='{"version":1,"run_at":"…","items":[…]}' aria-label="GTK 수집 결과"></textarea>
+<div class="acts"><button class="btn" data-gfeed>GTK 결과 넣기</button></div><div id="gres" class="sub" role="status"></div></section>
 <section><div class="head"><h2>이지어드민 재고</h2><span class="sub">${info.stock_at ? `마지막으로 올린 때 ${M.fmt(info.stock_at)}, ${Object.values(m.P).filter(p => p.stock != null).length}개 상품` : '아직 올린 적이 없습니다'}</span></div>
 <p class="sub">이지어드민에서 내려받은 재고 엑셀을 고르거나, 표를 복사해 아래 칸에 붙여 넣으세요. 올리면 이전 재고를 모두 바꿉니다.</p>
 <div class="form"><label>엑셀 파일<input type="file" id="sfile" accept=".xlsx,.xls,.csv,.htm,.html"></label></div>
@@ -279,7 +303,7 @@ function draw(keep) {
 }
 function detail(id) {
   let t, b = '', rows = [], to = '', k = id[0], key = id.slice(1), fin = true, later = null;
-  const pRows = p => [['재고', m.P[p].stock == null ? '재고 파일에 없는 상품' : `${m.P[p].stock}개, 발송할 주문 ${m.need(p)}개`], ...(m.inc(p) ? [['입고 예정', `${etaT(m.inc(p).eta)} ${m.incq(p)}개`]] : [])];
+  const pRows = p => [['재고', m.P[p].stock == null ? '재고 파일에 없는 상품' : `${m.P[p].stock}개, 발송할 주문 ${m.need(p)}개`], ...(m.inc(p) ? [['입고 예정', `${etaG(m.inc(p))} ${m.incq(p)}개`]] : [])];
   const oRows = o => [['주문번호', o.oid], ['상품', `${nm(o.p)} ${o.q}개`], ['금액', `${won(o.sum)}원`], ['채널', o.ch], ...pRows(o.p)];
   if (k === 'd') { const d = m.D.find(x => x.id === key); if (!d) return; t = `${d.who} 입금확인`; to = '카페24'; rows = [['주문번호', d.id], ['주문금액', won(d.amt) + '원'], ['입금자명', d.dep || '없음'], ['결제수단', d.method], ['상품', d.names.map(nm).join(', ')], ['주문일시', M.fmt(d.at)]]; }
   else if (k === 'q') {
@@ -298,8 +322,10 @@ function detail(id) {
     rows = [['상태', o.late ? `발송지연 ${o.late}영업일` : o.st], ...(k === 'c' ? [['다음 할 일', o.next], ['사유', o.reason || '없음']] : []), ['주문일시', M.fmt(o.at)], ...(o.ship ? [['배송', o.ship]] : []), ...oRows(o)]; fin = k === 'c' ? o.act : !!o.late; }
   else if (k === 'p') { if (!m.P[key]) return; const os = m.O.filter(o => o.p === key && o.g === '배송준비'), mo = m.more(key, cover, LEAD); t = nm(key); to = '이지어드민'; fin = false;
     rows = [['상품코드', m.P[key].code || '없음'], ['현재고', m.P[key].stock == null ? '재고 파일에 없는 상품' : m.P[key].stock + '개'], ['현주문', m.need(key) + '개' + (os.length ? `: ${os.map(o => o.who).join(', ')}` : '')], ['남은재고', m.left(key) == null ? '-' : m.left(key) + '개'], ['7일 판매', m.P[key].week + '개'],
-      ['추가주문', mo == null ? '-' : mo ? `${mo}개${m.urgent(key, cover, LEAD) ? ', 지금 주문' : ''}` : '필요 없음'], ['소진 예상', m.lasts(key) == null ? '-' : `${m.lasts(key)}일 뒤, 입고 예정 포함`], ['입고 예정', m.inc(key) ? `${etaT(m.inc(key).eta)} ${m.incq(key)}개` : '없음']]; }
-  else if (k === 'g') { const g = m.G.find(x => x.id === id); if (!g) return; t = `${nm(g.p)} ${g.q}개`; to = 'GlobalTopK'; fin = false; rows = [['진행', GS[g.step]], ['메모', g.note || '없음'], ['도착 예정', etaT(g.eta)], ...pRows(g.p)]; }
+      ['추가주문', mo == null ? '-' : mo ? `${mo}개${m.urgent(key, cover, LEAD) ? ', 지금 주문' : ''}` : '필요 없음'], ['소진 예상', m.lasts(key) == null ? '-' : `${m.lasts(key)}일 뒤, 입고 예정 포함`], ['품절 예상', !m.runout(key) ? '-' : `${m.left(key) <= 0 ? '이미 품절' : etaT(m.runout(key).day)}${runT(key) ? ', ' + runT(key) : ''}`], ['발주 마감', m.orderBy(key, cover, LEAD) ? etaT(m.orderBy(key, cover, LEAD)) : '-'],
+      ...(m.G.some(g => g.p === key) ? m.G.filter(g => g.p === key).map(g => ['오는 중', `${gQ(g)}, ${gSt(g)}, 한국 도착 ${etaG(g)}`]) : [['오는 중', '없음']])]; }
+  else if (k === 'g') { const g = [...m.G, ...m.GR].find(x => x.id === id); if (!g) return; t = `${nm(g.p)} ${g.q}개`; to = 'GlobalTopK'; fin = false; const kd = v => v ? etaT(M.dayKey(v)) : '-';
+    rows = g.gtk ? [['진행', g.got ? '한국 입고 확인' : gSt(g)], ...(gWarn(g) && !g.got ? [['확인할 것', gWarn(g)]] : []), ['신청 수량', g.ordered + '개'], ['들어올 수량', `${gQ(g)}${g.bad ? `, 불량 ${g.bad}개` : ''}`], ['신청일', kd(g.applied)], ['중국 창고 입고', kd(g.wh)], ['GTK 출고', kd(g.ship)], g.got ? ['한국 입고 확인', kd(g.got)] : ['한국 도착', g.eta ? etaG(g) + ' (추정)' : '예상일이 지남'], ['GTK 신청번호', g.gr], ['1688 주문번호', g.order || '-'], ...pRows(g.p)] : [['진행', GS[g.step]], ['메모', g.note || '없음'], ['도착 예정', etaT(g.eta)], ...pRows(g.p)]; }
   else { const x = Msg.find(y => y.id === id); if (!x) return; t = x.who; b = x.sum; to = '슬랙'; rows = [['들어온 곳', x.ch], ['시각', x.at], ['할 일', x.todo || '없음']]; }
   if (done.has(id)) fin = false;
   $('#dlg').innerHTML = `<header><h2 id="dt">${e(t)}</h2><button class="btn" data-close>닫기</button></header>${b ? `<blockquote>${e(b)}</blockquote>` : ''}${later ? '<div id="qtext"><p class="sub">본문을 불러오는 중</p></div>' : ''}<dl>${rows.map(([a, c]) => `<dt>${a}</dt><dd>${e(c)}</dd>`).join('')}</dl><div class="acts">${fin ? `<button class="btn main" data-done="${e(id)}">처리함</button>` : ''}</div><p class="sub">${LIVE && k === 'q' ? '답변 상태는 카페24와 동기화됩니다. 제목과 본문은 카페24 관리자에서 확인해 주세요.' : e(to) + '에서 처리한 뒤 여기서 "처리함"을 누르면 목록에서 사라집니다.'}</p>`;
@@ -366,6 +392,13 @@ document.addEventListener('click', async ev => {
       const RT = { replaced: '반영', kept: '기존 목록 유지', rejected: '받지 않음', skipped: '건너뜀' }, KT = { inquiry: '문의', delay: '발송지연', pending: '미발송 주문', claims: '취소·반품' };
       const txt = data.sections.map(x => `${FD.CH[x.channel][1]} ${KT[x.kind]}: ${RT[x.result]}${x.count != null ? ' ' + x.count + '건' : ''}${x.message ? ' (' + ({ reauth: '재인증 필요로 보고됨', error: '읽기 실패로 보고됨', partial: '끝까지 읽지 못했다고 보고됨' }[x.message] || x.message) + ')' : ''}`).join(' / ');
       await reload(1); $('#cres').textContent = txt; toast(data.sections.every(x => x.result === 'replaced') ? '수집 결과를 반영했습니다.' : '일부는 반영하지 않았습니다. 아래 결과를 확인해 주세요.'); }
+    else if ('gfeed' in d) { let p; try { p = JSON.parse($('#gfeed').value); } catch { throw new Error('붙여 넣은 내용이 정해진 형식(JSON)이 아닙니다.'); }
+      if (!LIVE) throw new Error('예시 화면에서는 저장하지 않습니다.');
+      const { data, error } = await sb.rpc('ingest_gtk', { p }); if (error) throw error;
+      await reload(1); $('#gres').textContent = data.result === 'ok' ? `GTK 파운드마레 ${data.items}줄 저장, 오는 중 ${m.G.filter(g => g.gtk).length}건, 새로 입고 확인 ${data.received}건${data.gone ? `, 목록에서 사라진 ${data.gone}건` : ''}` : 'GTK 수집 실패로 기록했습니다.'; }
+    else if (d.gact) { const { error } = await sb.rpc('gtk_mark', { p_it: d.it, p_act: d.gact }); if (error) throw error; await reload(1);
+      toast({ received: '입고 완료로 옮겼습니다. 재고 수량은 다음 동기화 때 반영됩니다.', undo: '오는 중으로 되돌렸습니다.', exclude: '계산에서 뺐습니다.' }[d.gact]);
+      if (d.gact === 'exclude') { const x = $('#toast'), b2 = document.createElement('button'); b2.dataset.gact = 'undo'; b2.dataset.it = d.it; b2.textContent = '되돌리기'; x.append(b2); } }
     else if ('ssave' in d) { const rows = M.stockRows(pend.rows, pend.head, pend.cols); const { error } = await sb.rpc('replace_stock', { rows }); if (error) throw error; pend = null; await reload(1); toast(`${rows.length}개 상품의 재고를 저장했습니다.`); }
     else if ('scancel' in d) { pend = null; draw(1); }
     else if (d.next) { const s = +d.step; const { error } = s < 4 ? await sb.from('incoming').update({ step: s + 1 }).eq('id', d.next) : await sb.from('incoming').delete().eq('id', d.next); if (error) throw error; await reload(1); toast(s < 4 ? '다음 단계로 옮겼습니다.' : '입고 완료로 지웠습니다. 재고 파일도 새로 올려 주세요.'); }

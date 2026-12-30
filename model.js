@@ -74,6 +74,21 @@
   const norm = s => String(s || '').toLowerCase().replace(/[\s\-_/()[\],.=:·]/g, '');
   const optVals = v => String(v || '').split(/[,;]\s*/).map(x => x.includes('=') ? x.split('=').slice(1).join('=') : x).filter(Boolean).join(' ');
 
+  // 글로벌TOPK 신청이 한국에 도착하는 때. 2026-10-31~12-30 유일기획 신청 79건의 신청→출고는 가운데 절반이 9~14일(중앙값 11일),
+  // 중국 창고에 들어온 품목 185개의 입고→출고는 4~8일이었다. 출고 당일이나 다음 날 한국 창고 재고에 잡힌다. 주말은 다음 월요일로 민다.
+  const GTK_APPLY = [9, 14], GTK_WH = [4, 8];
+  const addDays = (k, n) => { k = dayKey(kstMidnight(k).getTime() + n * DAY + 36e5); while ([0, 6].includes(weekday(k))) k = dayKey(kstMidnight(k).getTime() + DAY + 36e5); return k; };
+  function gtkEta(r) {
+    if (r.shipped_on) return [addDays(r.shipped_on, 0), addDays(r.shipped_on, 1)];
+    const [from, w] = r.wh_in_at ? [r.wh_in_at, GTK_WH] : [r.applied_at, GTK_APPLY];
+    return [addDays(dayKey(from), w[0]), addDays(dayKey(from), w[1] + 1)];
+  }
+  // 0 신청, 1 중국 내 배송, 2 중국 창고 검수, 3 한국으로 출고
+  const gtkStep = r => r.shipped_on || r.status === '출고완료' ? 3 : r.wh_in_at || /입고완료|검수완료|출고대기/.test(r.status) ? 2 : r.tracking ? 1 : 0;
+  // 검수가 끝나 수량이 확정됐는지. 불량이 적혔거나 검수완료, 출고완료일 때만 확정으로 본다.
+  const gtkSure = r => r.bad != null || /검수완료|출고완료/.test(r.status);
+  const gtkGood = r => Math.max(0, r.bad != null ? Math.min(r.qty, r.ordered - r.bad) : r.qty);
+
   function build(raw) {
     const now = new Date(raw.now || Date.now());
     const P = {}, byBar = {}, byName = {};
@@ -108,7 +123,17 @@
     }
     O.sort((a, b) => new Date(b.at) - new Date(a.at)); D.sort((a, b) => new Date(a.at) - new Date(b.at));
     const C = O.filter(o => ['취소', '반품', '교환'].includes(o.g)).filter(o => /^[CRE]/.test(o.code || '')).map(o => ({ ...o, ...claim(o.code) })).filter(c => !c.fin);
-    const G = (raw.incoming || []).map(r => ({ id: 'g' + r.id, rid: r.id, p: r.code && P[r.code] ? r.code : keyOf([r.code], r.name, ''), q: r.qty, eta: r.eta, step: r.step || 0, note: r.note || '' }))
+    // GTK 물량: 반품 신청, 제외, 이미 입고된 것은 오는 중에서 뺀다. 상품코드는 바코드 BA3A 뒤 숫자.
+    const T = (raw.gtk || []).filter(r => !r.returned && !r.excluded), yields = {}, today0 = dayKey(now);
+    for (const r of T) if (gtkSure(r) && r.ordered > 0) { const y = yields[r.barcode] = yields[r.barcode] || { q: 0, o: 0 }; y.q += gtkGood(r); y.o += r.ordered; }
+    const gtk = r => {
+      const sure = gtkSure(r), y = yields[r.barcode], rate = sure || !y ? 1 : Math.min(1, y.q / y.o), [e1, e2] = gtkEta(r), step = gtkStep(r), late = e2 < today0;
+      const code = r.barcode.slice(4);
+      return { id: 'g' + r.it_code, it: r.it_code, gtk: true, p: P[code] ? code : keyOf([code, r.barcode], r.name, ''), q: sure ? gtkGood(r) : Math.round(gtkGood(r) * rate), ordered: r.ordered, bad: r.bad, sure, rate: sure || !y ? null : rate,
+        eta1: late ? null : e1 < today0 ? today0 : e1, eta: late ? null : e2, due: e2, late, step, lost: r.present === false, gr: r.gr_code, order: r.order_no, applied: r.applied_at, wh: r.wh_in_at, ship: r.shipped_on, got: r.received_at, by: r.received_by, note: '' };
+    };
+    const GR = T.filter(r => r.received_at).map(gtk).sort((a, b) => new Date(b.got) - new Date(a.got));
+    const G = T.filter(r => !r.received_at).map(gtk).concat((raw.incoming || []).map(r => ({ id: 'g' + r.id, rid: r.id, p: r.code && P[r.code] ? r.code : keyOf([r.code], r.name, ''), q: r.qty, eta: r.eta, step: r.step || 0, note: r.note || '' })))
       .sort((a, b) => String(a.eta || '9').localeCompare(String(b.eta || '9')));
     const chans = ['카페24', '네이버', '카카오']; for (const k in sales) for (const c in sales[k]) if (!chans.includes(c)) chans.push(c);
     const days = []; const today = dayKey(now);
@@ -125,8 +150,18 @@
     const more = (p, cover, lead) => left(p) == null ? null : Math.max(0, Math.ceil(perDay(p) * (cover + lead) - 1e-9) - left(p) - incq(p));
     const lasts = p => left(p) == null || !perDay(p) ? null : Math.max(0, Math.floor((left(p) + incq(p)) / perDay(p) + 1e-9));
     const urgent = (p, cover, lead) => more(p, cover, lead) > 0 && lasts(p) != null && lasts(p) <= lead;
+    // 늦어도 이날까지 주문해야 입고 예정분까지 다 팔리기 전에 다음 물량이 도착한다. 오늘이거나 지났으면 오늘을 돌려준다.
+    const orderBy = (p, cover, lead) => more(p, cover, lead) > 0 && lasts(p) != null ? dayKey(kstMidnight(today).getTime() + Math.max(0, lasts(p) - lead) * DAY + 36e5) : null;
+    // 지금 재고가 떨어지는 날과, 입고 예정분이 이르게/늦게 올 때 도착 전까지 비는 날 수
+    const runout = p => {
+      const l = left(p), d = perDay(p); if (l == null || !d) return null;
+      const gap = f => { let t = 0, have = l, g = 0; for (const x of G.filter(x => x.p === p && x.eta).sort((a, b) => (f(a) < f(b) ? -1 : 1))) {
+        const at = Math.max(t, Math.round((Date.parse(f(x)) - Date.parse(today)) / DAY)), end = t + Math.max(0, have) / d; g += Math.max(0, at - end); have = Math.max(have, 0) - Math.min(Math.max(have, 0), (at - t) * d) + Math.min(have, 0) + x.q; t = at; } return Math.round(g); };
+      const n = Math.max(0, Math.floor(l / d + 1e-9));
+      return { n, day: dayKey(kstMidnight(today).getTime() + n * DAY + 36e5), gap: G.some(x => x.p === p && x.eta) ? [gap(x => x.eta1 || x.eta), gap(x => x.eta)] : null };
+    };
     const paidToday = (raw.orders || []).filter(o => o.paid && !o.canceled && dayKey(o.order_date) === today).length;
-    return { now, P, O, D, C, G, days, chans, paidToday, need, left, inc, incq, more, lasts, urgent };
+    return { now, P, O, D, C, G, GR, orderBy, runout, days, chans, paidToday, need, left, inc, incq, more, lasts, urgent };
   }
 
   // 이지어드민 재고 파일(엑셀이나 붙여넣은 표)에서 열을 찾아 재고 목록으로 바꿉니다.
@@ -189,5 +224,5 @@
     const dueText = due => { const n = left(due); return n < 0 ? `기한 ${-n}일 지남` : n === 0 ? '오늘까지' : n === 1 ? '내일까지' : `${n}일 남음`; };
     return { st, rows, label, bad, sure, of, CH, soon, dueText };
   }
-  g.DashModel = { replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  g.DashModel = { gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

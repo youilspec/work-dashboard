@@ -50,5 +50,8 @@ window.DASH_SAMPLE = function (now) {
     { id: 'm2', ch: '메일', who: '카드사 정산팀', sum: '이번 주 정산서 발송. 다음 주 월요일 입금 예정', todo: '', at: '11:20' },
     { id: 'm3', ch: '카카오톡', who: '촬영 스튜디오', sum: '다음 주 촬영 날짜를 골라 달라는 요청', todo: '날짜 회신', at: '10:48' },
     { id: 'm4', ch: '메일', who: '중국 공급처', sum: '노엘 블랙 추가 생산은 열흘 뒤부터 가능', todo: '추가 수량 결정', at: '09:12' }];
-  return { raw: { now, orders, stock, incoming }, feed, Msg };
+  const gk = (n, c, name, x) => ({ it_code: 'IT' + String(2600000000000 + n), gr_code: 'GR' + String(2600000000000 + n), barcode: 'BA3A' + c, name, returned: false, excluded: false, present: true, ...x });
+  const gtk = [gk(1, '19126', '노엘 숄더백 다크브라운', { ordered: 60, qty: 60, status: '입고대기', tracking: '예시', applied_at: ago(4) }), gk(2, '19129', '루나 하프문백 브라운', { ordered: 50, qty: 44, bad: 6, status: '검수완료', wh_in_at: ago(3), applied_at: ago(9) }),
+    gk(3, '19126', '노엘 숄더백 다크브라운', { ordered: 40, qty: 34, bad: 6, status: '출고완료', applied_at: ago(30), wh_in_at: ago(24), shipped_on: ago(19).slice(0, 10), received_at: ago(18), received_by: 'auto' })];
+  return { raw: { now, orders, stock, incoming, gtk }, gtkState: { ok: true, last_ok_at: ago(0, 1), count: 3 }, feed, Msg };
 };
