@@ -8,7 +8,7 @@ window.DASH_SAMPLE = function (now) {
   const orders = []; let n = 0;
   const add = (d, h, who, ci, q, ch, status, x = {}) => {
     const c = cat[ci], id = `S${String(++n).padStart(4, '0')}`, paid = status !== 'N00';
-    orders.push({ order_id: id, order_date: ago(d, h), payment_date: paid ? ago(d, h - .1) : null, paid, canceled: false, payment_amount: c[3] * q,
+    orders.push({ order_id: id, order_date: ago(d, h), payment_date: paid ? ago(d, h - .1) : null, paid, canceled: false, payment_amount: paid ? c[3] * q : 0, amount_due: paid ? 0 : c[3] * q,
       buyer_name: who, depositor: x.dep ?? who, pay_method: paid ? '카드' : '무통장입금', place_id: place[ch][0], place_name: place[ch][1],
       order_items: [{ item_code: id + '-01', order_id: id, product_code: 'P' + c[0], sku: '', product_name: c[1], option_value: '색상=' + c[2], quantity: q, price: c[3],
         status, status_text: x.text || '', carrier: x.carrier || '', tracking_no: x.no || '', claim_reason: x.why || '' }] });

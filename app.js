@@ -150,13 +150,30 @@ const depRows = () => live(m.D, d => 'd' + d.id), claimRows = () => live(m.C, c 
 const askRows = () => live(FD.rows.filter(r => r.here && r.kind === 'inquiry' && r.status === 'waiting'), r => r.id), chLate = () => live(FD.rows.filter(r => r.here && r.kind === 'delay'), r => r.id);
 const pendRows = () => FD.rows.filter(r => r.here && r.kind === 'pending').sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : 0), soonRows = () => live(pendRows().filter(FD.soon), r => r.id);
 const fRows = k => k === 'inquiry' ? askRows() : k === 'delay' ? chLate() : k === 'pending' ? pendRows() : [];
-// 발송기한 임박과 취소·반품 건수의 채널별 한 줄 요약. 연결되지 않은 채널은 건수를 쓰지 않습니다.
-const fSoon = () => FD.of('pending').map(s => `<span${FD.bad(s) ? ' class="hot"' : ''}>${s.ch} ${s.state === 'never' ? '미연결' : FD.bad(s) ? (s.state === 'reauth' ? '재인증 필요' : s.state === 'stale' ? `${soonRows().filter(r => r.channel === s.channel).length} (${M.age(s.okAt, m.now)} 전 기준)` : '수집 실패') : soonRows().filter(r => r.channel === s.channel).length}</span>`).join(' · ');
-const fClaim = () => FD.of('claims').map(s => `<span${FD.bad(s) ? ' class="hot"' : ''}>${s.ch} ${e(FD.label(s, 0))}</span>`).join(' / ');
 const fN = s => fRows(s.kind).filter(r => r.channel === s.channel).length;
 const fName = r => r.product || r.title || r.cat || '제목 없음';
-// 채널별 한 줄 요약. 연결되지 않은 채널은 건수를 쓰지 않습니다.
-const fSum = k => FD.of(k).map(s => `<span${FD.bad(s) ? ' class="hot"' : ''}>${s.ch} ${s.state === 'never' ? '미연결' : FD.sure(s) ? fN(s) : e(FD.label(s, fN(s)))}</span>`).join(' · ');
+// 구매금액 / 입금액
+const payT = d => `${d.amt == null ? '-' : won(d.amt)} / ${won(d.got)}`;
+// 건수를 누르면 열리는 채널 관리자 화면. 네이버·카카오 주문도 카페24에 모이므로 상태별 전체 건수는 카페24로 연결합니다.
+const ago = n => M.dayKey(+m.now - n * 864e5);
+const c24 = (path, by = 'order_date', x = '') => { const [a, b] = [ago(44), ago(0)], [p, q] = [a.split('-'), b.split('-')];
+  return `https://foundmare.cafe24.com/admin/php/shop1/${path}.php?rows=20&btnDate=9999&searchSorting=order_desc&memberType=1&shop_no_order=1&incoming=T&realclick=T&date_type=${by}${x}&year1=${p[0]}&month1=${p[1]}&day1=${p[2]}&year2=${q[0]}&month2=${q[1]}&day2=${q[2]}&start_date=${a}&end_date=${b}&start_time=00:00&end_time=23:59`; };
+const c24Ready = l => c24(l.filter(o => o.code === 'N10').length * 2 >= l.length ? 's_new/product_prepare_list_ord_num' : 's_new/shipped_begin_list');
+const c24Claim = g => c24(g === '반품' ? 's_new/order_returns' : g === '교환' ? 's/order_change' : 's/order_cancel', 'set_timestamp', '&tabStatus=request');
+const statUrl = { 입금전: () => c24('s/payment_list'), 배송준비: () => c24Ready(m.O.filter(o => o.g === '배송준비')), 배송중: () => c24('s/shipped_end_list', 'shipbegin_date'), 배송완료: () => c24('s_new/shipped_complete_list_ord_num') };
+const claimKind = s => s.counts?.return ? 'return' : s.counts?.exchange ? 'exchange' : 'cancel';
+const chUrl = {
+  naverpay: { inquiry: () => 'https://admin.pay.naver.com/front/m/v2/customer/inquiry?fromUnanswered=true', delay: () => 'https://admin.pay.naver.com/o/v3/n/sale/delivery', claims: s => 'https://admin.pay.naver.com/o/v3/claim/' + claimKind(s) },
+  talkcheckout: { inquiry: () => `https://seller.pay.kakao.com/customer/question?count=10&page=1&startDate=${ago(13)}&endDate=${ago(0)}&status=WAIT&category=ALL&orderBy=DESC`, delay: () => 'https://seller.pay.kakao.com/sales/order?filterType=DELAY_DELIVERY', claims: s => 'https://seller.pay.kakao.com/sales/' + claimKind(s) } };
+// 채널 한 칸의 건수. 모르는 건수는 0으로 쓰지 않고 '-'로 둡니다.
+// 발송지연은 지연 필터를 확인하지 못했어도, 미발송 주문의 발송기한을 모두 읽었으면 기한이 지난 주문 수로 셉니다.
+function chCount(s) {
+  const pend = FD.st[s.channel + ':pending'], over = s.kind === 'delay' ? live(pendRows().filter(r => r.channel === s.channel && r.due < M.dayKey(m.now)), r => r.id).length : 0;
+  const by = s.kind === 'delay' && s.ver === false ? pend : s, n = !s.okAt || !by.okAt ? null : s.kind === 'claims' ? (s.counts ? Object.values(s.counts).reduce((a, v) => a + (v || 0), 0) : null) : Math.max(fN(s), over);
+  const st = FD.bad(s) ? s : by;
+  return { ch: s.ch, n, url: chUrl[s.channel][s.kind](s), warn: st.state === 'reauth' ? '재로그인' : FD.bad(st) && st.state !== 'stale' ? '수집 실패' : '', old: st.state === 'stale', at: st.okAt,
+    tip: `${s.to} 열기. ${st.okAt ? `${M.fmt(st.okAt)} 기준` : '아직 받은 적이 없습니다'}${s.kind === 'claims' && s.counts ? ', ' + FD.label(s, 0) : ''}` };
+}
 const fTotal = k => FD.of(k).some(s => s.okAt) ? fRows(k).length : '';
 const fState = k => `<div class="fnote">${FD.of(k).map(s => `<p><strong>${s.to}</strong> <span${FD.bad(s) ? ' class="hot"' : ''}>${e(FD.label(s, fN(s)))}</span>${s.at ? ` <span class="sub">${s.rf ? `조회 기간 ${etaT(s.rf)}부터 ${etaT(s.rt)}, ` : ''}마지막 확인 ${M.fmt(s.at)}${s.msg ? ', ' + e(s.msg) : ''}</span>` : ' <span class="sub">아직 받은 적이 없습니다. 0건이라는 뜻이 아닙니다.</span>'}</p>`).join('')}</div>`;
 const badge = { deposit: () => depRows().length, ask: () => (qNote() ? 0 : qOpen().length) + askRows().length, orders: () => lateRows().length, claims: () => claimRows().filter(c => c.act).length,
@@ -177,16 +194,22 @@ const S = {
 today() {
   const pan = (k, t, n, body, hot, x = '', none = '남은 일이 없습니다.') => `<section class="pan" aria-label="${t}"><h2><a href="#${k}">${t}</a>${x}<span${hot ? ' class="hot"' : ''}>${n}</span></h2><div class="list">${body || `<p class="none">${none}</p>`}</div></section>`;
   const it = (id, t, sub, r, hot, ok, ch) => `<div class="it"><button class="open" data-open="${e(id)}" title="${e(t)}"><span class="l1"><strong>${tag(ch)}${e(t)}</strong><span class="${hot ? 'hot' : 'sub'}">${e(r)}</span></span><small>${e(sub)}</small></button>${ok ? okBtn(id, t) : ''}</div>`;
-  const d = depRows(), q = qOpen(), cq = askRows(), cl = chLate(), l = lateRows(), c = claimRows(), ms = live(Msg, x => x.id), ps = prods(), low = badge.stock();
+  const d = depRows(), ps = prods(), low = badge.stock(), ms = live(Msg, x => x.id);
+  // 플랫폼별 건수만 보여 주는 칸. 숫자를 누르면 그 채널 관리자 화면이 새 탭으로 열립니다.
+  const tile = (k, t, list) => { const old = list.filter(c => c.old && c.at).map(c => c.at).sort()[0], since = old && (M.dayKey(old) === M.dayKey(m.now) ? M.fmt(old).split(' ')[1] : M.fmt(old)), v = c => c.n == null || (!c.n && c.warn) ? '-' : c.n;
+    return `<section class="pan" aria-label="${t}"><h2><a href="#${k}">${t}</a>${old ? `<small class="scope">${since} 기준</small>` : ''}</h2><div class="chs">${list.map(c => `<a href="${e(c.url)}" target="_blank" rel="noopener" title="${e(c.tip)}"><strong class="${c.n ? 'hot' : 'zero'}">${v(c)}</strong><small${c.warn ? ' class="hot"' : ''}>${c.ch}${c.warn ? ' ' + c.warn : ''}</small></a>`).join('')}</div></section>`; };
+  const own = l => l.filter(o => !['네이버', '카카오'].includes(o.ch)), ol = own(lateRows()), oc = own(claimRows()), bad24 = orderAlert() ? '수집 실패' : '', tip24 = '카페24 관리자 열기';
   const td = m.days[29], lw = m.days[22];
   const stat = k => m.O.filter(o => o.g === k).length;
-  return `<h1 class="vh">오늘</h1><div class="strip"><div><p class="sub">오늘 매출, 결제 ${m.paidToday}건</p><p class="big">${won(td.t)}<i>원</i></p><p class="sub">${lw.t ? `지난주 ${lw.w}요일 하루의 ${Math.round(td.t / lw.t * 100)}%` : '지난주 같은 요일 매출 없음'}</p></div>${chart(14)}
-<div class="stat">${['입금전', '배송준비', '배송중', '배송완료'].map(k => `<button data-to="orders" data-v="${k}"><strong>${stat(k)}</strong><small>${k}</small></button>`).join('')}</div></div>
+  return `<h1 class="vh">오늘</h1><div class="strip"><div><p class="sub">오늘 매출, 결제 ${m.paidToday}건</p><p class="big">${won(td.t)}<i>원</i>${lw.t ? ` <small title="지난주 ${lw.w}요일 하루 매출과 비교">지난주 ${lw.w} ${Math.round(td.t / lw.t * 100)}%</small>` : ''}</p></div>${chart(14)}
+<div class="stat">${['입금전', '배송준비', '배송중', '배송완료'].map(k => `<a href="${e(statUrl[k]())}" target="_blank" rel="noopener" title="카페24 ${k} 주문 열기"><strong>${stat(k)}</strong><small>${k}</small></a>`).join('')}</div></div>
+<div class="band">
+<section class="pan" aria-label="입금확인"><h2><a href="#deposit">입금확인</a><small class="scope">구매금액 / 입금액</small><a class="cnt" href="${e(statUrl.입금전())}" target="_blank" rel="noopener" title="카페24 입금전 주문 열기">${d.length}</a></h2><div class="list">${d.map(x => `<div class="dep"><button class="open" data-open="d${e(x.id)}" title="${e(x.names.map(nm).join(', '))}"><strong>${e(x.who)}</strong><small>${e(x.dep && x.dep !== x.who ? '입금자명 ' + x.dep : x.names.map(nm).join(', '))}</small><span>${payT(x)}</span><span class="sub">${M.age(x.at, m.now)}</span></button>${okBtn('d' + x.id, x.who)}</div>`).join('') || '<p class="none">입금을 기다리는 주문이 없습니다.</p>'}</div></section>
+${tile('ask', '고객문의', [...(LIVE ? [{ ch: '카페24', n: qNote() ? null : qOpen().length, warn: qNote() ? '확인 불가' : '', url: 'https://foundmare.cafe24.com/admin/php/shop1/b/board_admin_bulletin_l.php?board_no=6', tip: qNote() || '카페24 상품 Q&A 열기' }] : []), ...FD.of('inquiry').map(chCount)])}
+${tile('orders', '발송지연', [{ ch: '카페24', n: ol.length, warn: bad24, url: c24Ready(ol), tip: tip24 }, ...FD.of('delay').map(chCount)])}
+${tile('claims', '취소·반품', [{ ch: '카페24', n: oc.length, warn: bad24, url: c24Claim(oc[0]?.g), tip: tip24 }, ...FD.of('claims').map(chCount)])}
+</div>
 <div class="grid">
-${pan('deposit', '입금확인', d.length, d.map(x => it('d' + x.id, `${x.who} ${won(x.amt)}원`, x.dep && x.dep !== x.who ? `입금자명 ${x.dep}` : x.names.map(nm).join(', '), M.age(x.at, m.now), 0, 1)).join(''))}
-${pan('ask', '고객문의', qNote() && !FD.of('inquiry').some(s => s.okAt) ? '' : (qNote() ? 0 : q.length) + cq.length, (qNote() && q.length ? `<p class="none">${e(qNote())}</p>` : '') + q.map(x => it(x.id, x.txt, qSub(x), x.age, x.hot, !LIVE, x.ch)).join('') + cq.map(x => it(x.id, fName(x), [x.cat && x.cat + '문의', x.product && x.title, '끝번호 ' + x.tail].filter(Boolean).join(', '), M.age(x.at, m.now), m.now - new Date(x.at) > 864e5, 1, x.ch)).join(''), 0, `<small class="scope">${LIVE ? `카페24 ${qNote() ? '확인 불가' : q.length} · ` : '약 2주 · '}${fSum('inquiry')}</small>`, qNote() || (FD.of('inquiry').some(s => s.okAt) ? '답변할 문의가 없습니다.' : LIVE ? `카페24 최근 ${QDAYS}일 미답변 문의가 없습니다. 네이버와 카카오는 연결 전이라 알 수 없습니다.` : '연결된 채널이 없어 건수를 알 수 없습니다.'))}
-${pan('orders', '발송지연', l.length, l.map(o => it('o' + o.id, `${o.who} · ${nm(o.p)}`, `재고 ${m.P[o.p].stock ?? '미연결'}${m.inc(o.p) ? ', 입고 ' + etaG(m.inc(o.p)) : ''}`, o.late + '영업일', 1, 1, o.ch)).join('') + cl.map(x => it(x.id, fName(x), `${x.to} 화면 기준${x.due ? ', 발송기한 ' + etaT(x.due) : ''}, 끝번호 ${x.tail}`, '결제 ' + M.age(x.at, m.now), 1, 1, x.ch)).join('') + soonRows().map(x => it(x.id, fName(x), `${x.to} 화면의 발송기한 ${etaT(x.due)}, 끝번호 ${x.tail}`, FD.dueText(x.due), 1, 1, x.ch)).join(''), l.length, `<small class="scope">지연: ${fSum('delay')} / 기한 임박: ${fSoon()}</small>`)}
-${pan('claims', '취소·반품', c.length, c.map(x => it('c' + x.id, `${x.who} · ${nm(x.p)}`, [x.st, x.reason].filter(Boolean).join(', '), x.next, 0, x.act, x.ch)).join(''), 0, `<small class="scope">관리자 화면: ${fClaim()}</small>`)}
 ${pan('stock', '재고', low ? `지금 주문 ${low}` : '주문할 상품 없음', ps.length ? `<div class="st sub"><span>상품</span><span>현재<br>재고</span><span>현재<br>주문</span><span>남은<br>재고</span><span>7일<br>판매</span><span>추가<br>주문</span></div>` + ps.map(p => `<button class="st" data-open="p${e(p)}"><strong>${e(nm(p))}</strong><span>${num(m.P[p].stock)}</span><span>${m.need(p)}</span><span class="${m.left(p) < 0 ? 'hot' : ''}">${num(m.left(p))}</span><span>${m.P[p].week}</span><span>${moreT(p)}</span></button>`).join('') : '', low, coverSel(1), Object.keys(m.P).length ? '최근 7일 판매한 상품이 없습니다.' : '설정에서 재고 파일을 올려 주세요.')}
 ${pan('china', '중국 구매', m.G.length, [...m.G].sort((a, b) => (runT(b.p) || gWarn(b) ? 1 : 0) - (runT(a.p) || gWarn(a) ? 1 : 0)).map(g => it(g.id, `${nm(g.p)} ${g.q}개`, [gWarn(g) || runT(g.p), gSt(g), g.note].filter(Boolean).join(', '), etaG(g), runT(g.p) || g.late) + gBar(g)).join(''), 0, gtkBad() ? `<small class="scope hot">${e(gtkBad())}</small>` : '', '입고 예정이 없습니다.')}
 ${pan('msg', '메시지', LIVE ? '' : ms.length, ms.map(x => it(x.id, x.who, x.sum, x.ch === '카카오톡' ? '카톡' : '메일', 0, 1)).join(''), 0, '', LIVE ? soon : '새 메시지가 없습니다.')}
@@ -201,7 +224,7 @@ sales() {
 <div><div class="head"><h2>많이 팔린 상품 <small>최근 7일</small></h2></div>${top.map(p => `<div class="hbar" style="grid-template-columns:minmax(0,150px) minmax(0,1fr) 44px"><span>${e(p.name)}</span><i style="width:${p.week / tm * 100}%"></i><span>${p.week}개</span></div>`).join('') || '<p class="none">최근 7일 판매가 없습니다.</p>'}</div></section>
 <section><div class="head"><h2>일별</h2></div>${table(['날짜', ...m.chans.map(x => '#' + x), '#합계'], [...a].reverse().map(d => [`<strong>${d.l} (${d.w})</strong>`, ...m.chans.map(x => won(d.by[x])), `<strong>${won(d.t)}</strong>`]))}</section>`; },
 deposit() { return top_('입금확인', '주문 후 아직 입금이 확인되지 않은 건입니다. 은행 입금 내역과 비교해 처리해 주세요') +
-  table(['주문', '상품', '#주문금액', '입금자명', '결제수단', '#경과', ''], depRows().map(d => [open_('d' + d.id, d.who) + `<small>${M.fmt(d.at)}</small>`, e(d.names.map(nm).join(', ')), won(d.amt), d.dep && d.dep !== d.who ? `<strong>${e(d.dep)}</strong>` : e(d.dep), e(d.method), M.age(d.at, m.now), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), '입금을 기다리는 주문이 없습니다.'); },
+  table(['주문', '상품', '#구매금액 / 입금액', '입금자명', '결제수단', '#경과', ''], depRows().map(d => [open_('d' + d.id, d.who) + `<small>${M.fmt(d.at)}</small>`, e(d.names.map(nm).join(', ')), payT(d), d.dep && d.dep !== d.who ? `<strong>${e(d.dep)}</strong>` : e(d.dep), e(d.method), M.age(d.at, m.now), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), '입금을 기다리는 주문이 없습니다.'); },
 ask() { return LIVE ? qPage() + chAsk(1) : chAsk(0); },
 orders() { const st = ['입금전', '배송준비', '배송중', '배송완료'], n = k => m.O.filter(o => o.g === k).length;
   const l = m.O.filter(o => (F.orders === '전체' || (F.orders === '발송지연' ? o.late : o.g === F.orders)) && hit(o.oid, o.who, nm(o.p), o.ch));
@@ -305,7 +328,7 @@ function detail(id) {
   let t, b = '', rows = [], to = '', k = id[0], key = id.slice(1), fin = true, later = null;
   const pRows = p => [['재고', m.P[p].stock == null ? '재고 파일에 없는 상품' : `${m.P[p].stock}개, 발송할 주문 ${m.need(p)}개`], ...(m.inc(p) ? [['입고 예정', `${etaG(m.inc(p))} ${m.incq(p)}개`]] : [])];
   const oRows = o => [['주문번호', o.oid], ['상품', `${nm(o.p)} ${o.q}개`], ['금액', `${won(o.sum)}원`], ['채널', o.ch], ...pRows(o.p)];
-  if (k === 'd') { const d = m.D.find(x => x.id === key); if (!d) return; t = `${d.who} 입금확인`; to = '카페24'; rows = [['주문번호', d.id], ['주문금액', won(d.amt) + '원'], ['입금자명', d.dep || '없음'], ['결제수단', d.method], ['상품', d.names.map(nm).join(', ')], ['주문일시', M.fmt(d.at)]]; }
+  if (k === 'd') { const d = m.D.find(x => x.id === key); if (!d) return; t = `${d.who} 입금확인`; to = '카페24'; rows = [['주문번호', d.id], ['구매금액', d.amt == null ? '아직 받지 못함' : won(d.amt) + '원'], ['입금액', won(d.got) + '원'], ['입금자명', d.dep || '없음'], ['결제수단', d.method], ['상품', d.names.map(nm).join(', ')], ['주문일시', M.fmt(d.at)]]; }
   else if (k === 'q') {
     const q = Q.find(x => x.id === id); if (!q) return;
     if (LIVE) {

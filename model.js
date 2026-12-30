@@ -117,8 +117,9 @@
           code: it.status, st: it.status_text || g, ship: [it.carrier, it.tracking_no].filter(Boolean).join(' '), late: b > LATE ? b : 0,
           sum: (+it.price || 0) * it.quantity, reason: it.claim_reason || '' });
       }
+      // amt 구매금액(상품 + 배송비 - 할인), got 입금액. 구매금액을 아직 받지 못했으면 지어내지 않고 비워 둔다.
       if (!o.paid && !o.canceled && items.some(it => it.status === 'N00'))
-        D.push({ id: o.order_id, who: o.buyer_name || '', dep: o.depositor || '', amt: +o.payment_amount || 0, method: o.pay_method || '', at: o.order_date,
+        D.push({ id: o.order_id, who: o.buyer_name || '', dep: o.depositor || '', amt: o.amount_due == null ? null : (+o.amount_due || 0) + (+o.payment_amount || 0), got: +o.payment_amount || 0, method: o.pay_method || '', at: o.order_date,
           names: items.map(it => keyOf([it.sku, it.product_code], it.product_name || '', it.option_value)) });
     }
     O.sort((a, b) => new Date(b.at) - new Date(a.at)); D.sort((a, b) => new Date(a.at) - new Date(b.at));
