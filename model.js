@@ -124,9 +124,9 @@
   const CH = { naverpay: ['네이버', '네이버페이센터'], talkcheckout: ['카카오', '톡체크아웃 관리자'] }, KINDS = ['inquiry', 'delay'];
   function feed(items, states, now) {
     const st = {};
-    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '' };
-    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '' }); }
-    const rows = (items || []).filter(i => st[i.channel + ':' + i.kind]?.okAt).map(i => ({ id: 'n' + i.channel[0] + i.kind[0] + String(i.ext_key).slice(0, 20), channel: i.channel, kind: i.kind, ch: CH[i.channel][0], to: CH[i.channel][1],
+    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '', rf: null, rt: null };
+    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '', rf: s.range_from || null, rt: s.range_to || null }); }
+    const rows = (items || []).filter(i => st[i.channel + ':' + i.kind]?.okAt).map(i => ({ id: 'n' + i.channel[0] + i.kind[0] + String(i.ext_key).slice(0, 20), key: i.ext_key, channel: i.channel, kind: i.kind, ch: CH[i.channel][0], to: CH[i.channel][1],
       cat: i.category || '', product: i.product || '', title: i.title || '', tail: i.tail || '', status: i.status, at: i.opened_at, due: i.due_on || null, closed: i.closed_at || null }))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     // 상태를 글로: n은 그 칸에서 지금 보여 주는 건수. 성공한 적이 없으면 건수를 말하지 않습니다.

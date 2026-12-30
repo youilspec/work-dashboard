@@ -78,3 +78,7 @@ Deno.test('채널은 받은 값 그대로 나누고, 같은 상품과 제목이�
   assertEquals(new Set(f.rows.map((r: any) => r.id)).size, 3);
   assertEquals(f.rows.map((r: any) => r.ch).sort(), ['네이버', '네이버', '카카오']);
 });
+Deno.test('실제 조회 기간은 따로 담기고 채널 이름을 덮어쓰지 않는다', () => {
+  const f = M.feed([], [fs('talkcheckout', 'inquiry', 'ok', { range_from: '2026-12-16', range_to: '2026-12-30' })], now);
+  assertEquals([f.st['talkcheckout:inquiry'].to, f.st['talkcheckout:inquiry'].rf, f.st['talkcheckout:inquiry'].rt, f.st['naverpay:inquiry'].rf], ['톡체크아웃 관리자', '2026-12-16', '2026-12-30', null]);
+});
