@@ -5,7 +5,7 @@ let cover = 30;             // 확보해 둘 재고 기간 (1달)
 const $ = s => document.querySelector(s);
 const e = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
-let sb = null, user = null, m = null, FD = M.feed([], [], new Date()), Msg = [], info = {}, pend = null, find = '', TX = {}, wipe = 0;
+let sb = null, user = null, m = null, FD = M.feed([], [], new Date()), Msg = [], info = {}, pend = null, find = '', TX = {};
 const done = new Set();
 const F = { orders: '전체', claims: '전체', ask: '전체', msg: '전체', stock: '전체', sales: 14 };
 const V = { today: '오늘', sales: '매출', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소·반품', stock: '재고', china: '중국 구매', msg: '메시지', setup: '설정' };
@@ -108,7 +108,7 @@ ask() { const l = askRows(), inq = FD.rows.filter(r => r.kind === 'inquiry' && (
     || `<p class="empty">${FD.of('inquiry').filter(s => F.ask === '전체' || s.ch === F.ask).some(s => s.okAt) ? '답변할 문의가 없습니다.' : '연결되지 않아 건수를 알 수 없습니다.'}</p>`) +
   `<section><div class="head"><h2>답변 완료 <small>${ans.length}건, 임시 범위 약 2주${aR ? ` (실제 조회: ${aR})` : ''}</small></h2></div><p class="sub">답변 완료 조회가 접수일 기준인지 답변일 기준인지, 양 끝 날짜가 포함되는지는 아직 검증하지 못했습니다. 그래서 이 목록이 그 기간의 답변 전부라고 볼 수 없습니다.</p>${mini(ans, q => q.closed ? '답변 ' + M.fmt(q.closed).split(' ')[0] : '') || '<p class="empty">받은 답변 완료 건이 없습니다. 없다는 뜻이 아닐 수 있습니다.</p>'}</section>` +
   (gone.length ? `<section><div class="head"><h2>최근 수집 목록에 없는 글 <small>${gone.length}건</small></h2></div><p class="sub">전에는 읽혔지만 마지막 수집 목록에는 없던 글입니다. 답변됐거나 조회 기간에서 벗어났을 수 있고, 수집이 빠뜨렸을 수도 있습니다. 확인되지 않았으므로 지우지 않고 그대로 둡니다. 위의 답변 전 건수에는 넣지 않았습니다.</p>${mini(gone, q => q.status === 'waiting' ? '답변 전이었음' : '답변 완료였음')}</section>` : '') +
-  `<p class="sample">조회 기간보다 오래된 답변 전 문의는 조회하지 않으므로 여기에 없습니다. 없다는 뜻이 아니라 알 수 없다는 뜻이니 관리자 화면에서 따로 확인해 주세요. 기간 양 끝 날짜의 글이 포함되는지는 아직 확인되지 않았습니다. 문의와 답변 본문은 항목을 열 때만 불러오며 등록된 계정만 볼 수 있습니다. 자동으로 지우지 않고, 설정에서 직접 지울 수 있습니다. 고객 이름과 연락처는 받지 않고, 원래 문의번호 대신 끝 4자리만 보입니다. 카페24 게시판 글은 여기에 들어 있지 않으므로 이 건수는 전체 문의 건수가 아닙니다.</p>`; },
+  `<p class="sample">조회 기간보다 오래된 답변 전 문의는 조회하지 않으므로 여기에 없습니다. 없다는 뜻이 아니라 알 수 없다는 뜻이니 관리자 화면에서 따로 확인해 주세요. 기간 양 끝 날짜의 글이 포함되는지는 아직 확인되지 않았습니다. 문의와 답변 본문은 항목을 열 때만 불러오며 등록된 계정만 볼 수 있습니다. 보존 정책이 정해지기 전이라 자동으로도, 화면에서도 지우지 않습니다. 고객 이름과 연락처는 받지 않고, 원래 문의번호 대신 끝 4자리만 보입니다. 카페24 게시판 글은 여기에 들어 있지 않으므로 이 건수는 전체 문의 건수가 아닙니다.</p>`; },
 orders() { const st = ['입금전', '배송준비', '배송중', '배송완료'], n = k => m.O.filter(o => o.g === k).length;
   const l = m.O.filter(o => (F.orders === '전체' || (F.orders === '발송지연' ? o.late : o.g === F.orders)) && hit(o.oid, o.who, nm(o.p), o.ch));
   return top_('주문·배송', '최근 45일 주문에 현재 재고를 붙여 봅니다', search('주문번호, 이름, 상품')) +
@@ -135,9 +135,9 @@ setup() {
 `<section><div class="head"><h2>카페24</h2></div><p>${info.connected ? `연결됨. 마지막 수집 ${info.last_run ? M.fmt(info.last_run) : '없음'}${info.last_ok === false ? `, <span class="hot">실패: ${e(info.last_message)}</span>` : info.last_run ? `, 주문 ${info.last_orders ?? 0}건` : ''}${ex ? `<br><small>10분마다 자동으로 수집하는 동안에는 연결이 유지됩니다. 수집이 멈추면 ${M.fmt(ex)}에 연결이 끊깁니다.</small>` : ''}` : '연결되지 않았습니다. 쇼핑몰 대표 운영자 계정으로 연결해 주세요.'}</p>
 <div class="acts"><button class="btn${info.connected ? '' : ' main'}" data-c24>${info.connected ? '다시 연결' : '카페24 연결'}</button>${info.connected ? '<button class="btn main" data-sync>지금 수집</button>' : ''}</div></section>
 <section><div class="head"><h2>네이버페이센터, 톡체크아웃</h2></div>${fState('inquiry').replace(/<\/strong>/g, ' 문의</strong>')}${fState('delay').replace(/<\/strong>/g, ' 발송지연</strong>')}
-<p class="sub">두 관리자 화면에서 읽은 결과를 정해진 형식으로 아래 칸에 붙여 넣으면 저장합니다. 고객 이름, 아이디, 연락처, 주소가 들어 있으면 받지 않습니다. 문의와 답변 본문은 등록된 계정만 볼 수 있는 곳에 둡니다. 보존 정책이 정해지기 전이라 자동으로 지우지 않으며, 아래 버튼으로 직접 지울 수 있습니다. 형식은 저장소의 docs/channel-feed.md에 있습니다.</p>
+<p class="sub">두 관리자 화면에서 읽은 결과를 정해진 형식으로 아래 칸에 붙여 넣으면 저장합니다. 고객 이름, 아이디, 연락처, 주소가 들어 있으면 받지 않습니다. 문의와 답변 본문은 등록된 계정만 볼 수 있는 곳에 둡니다. 보존 정책이 정해지기 전이라 자동으로도, 화면에서도 지우지 않습니다. 형식은 저장소의 docs/channel-feed.md에 있습니다.</p>
 <textarea id="cfeed" rows="4" placeholder='{"version":1,"run_at":"…","sections":[…]}' aria-label="채널 수집 결과"></textarea>
-<div class="acts"><button class="btn" data-cfeed>수집 결과 넣기</button><button class="btn" data-cwipe>${wipe ? '정말 지웁니다 (한 번 더 누르기)' : '저장된 문의·답변 본문 모두 지우기'}</button></div><div id="cres" class="sub" role="status"></div></section>
+<div class="acts"><button class="btn" data-cfeed>수집 결과 넣기</button></div><div id="cres" class="sub" role="status"></div></section>
 <section><div class="head"><h2>이지어드민 재고</h2><span class="sub">${info.stock_at ? `마지막으로 올린 때 ${M.fmt(info.stock_at)}, ${Object.values(m.P).filter(p => p.stock != null).length}개 상품` : '아직 올린 적이 없습니다'}</span></div>
 <p class="sub">이지어드민에서 내려받은 재고 엑셀을 고르거나, 표를 복사해 아래 칸에 붙여 넣으세요. 올리면 이전 재고를 모두 바꿉니다.</p>
 <div class="form"><label>엑셀 파일<input type="file" id="sfile" accept=".xlsx,.xls,.csv,.htm,.html"></label></div>
@@ -215,7 +215,7 @@ async function texts(q) {
   catch (err) { bad = '본문을 불러오지 못했습니다: ' + (err.message || err); }
   const box = $('#qtext'); if (!box || !$('#dlg').open) return;
   const part = (l, v, n) => `<p class="sub">${l}</p><blockquote style="white-space:pre-wrap">${e(v)}</blockquote>${n > v.length ? `<p class="hot">잘림: 원문 ${n.toLocaleString('ko-KR')}자 중 앞 ${v.length.toLocaleString('ko-KR')}자만 저장돼 있습니다. 전체는 ${q.to}에서 확인해 주세요.</p>` : ''}`;
-  box.innerHTML = bad ? `<p class="hot">${e(bad)}</p>` : !x || (!x.body && !x.answer) ? `<p class="sub">저장된 본문이 없습니다. 받지 않았거나 직접 지운 경우입니다. ${q.to}에서 확인해 주세요.</p>`
+  box.innerHTML = bad ? `<p class="hot">${e(bad)}</p>` : !x || (!x.body && !x.answer) ? `<p class="sub">저장된 본문이 없습니다. 본문 없이 받은 글입니다. ${q.to}에서 확인해 주세요.</p>`
     : (x.body ? part('문의', x.body, x.body_len) : '') + (x.answer ? part('답변', x.answer, x.answer_len) : q.status === 'answered' ? '<p class="sub">답변 본문은 받지 않았습니다.</p>' : '');
 }
 let timer;
@@ -250,8 +250,6 @@ document.addEventListener('click', async ev => {
       const RT = { replaced: '반영', kept: '기존 목록 유지', rejected: '받지 않음', skipped: '건너뜀' }, KT = { inquiry: '문의', delay: '발송지연' };
       const txt = data.sections.map(x => `${FD.CH[x.channel][1]} ${KT[x.kind]}: ${RT[x.result]}${x.count != null ? ' ' + x.count + '건' : ''}${x.message ? ' (' + ({ reauth: '재인증 필요로 보고됨', error: '읽기 실패로 보고됨', partial: '끝까지 읽지 못했다고 보고됨' }[x.message] || x.message) + ')' : ''}`).join(' / ');
       await reload(1); $('#cres').textContent = txt; toast(data.sections.every(x => x.result === 'replaced') ? '수집 결과를 반영했습니다.' : '일부는 반영하지 않았습니다. 아래 결과를 확인해 주세요.'); }
-    else if ('cwipe' in d) { if (!wipe) { wipe = 1; draw(1); return; } wipe = 0; if (!LIVE) throw new Error('예시 화면에서는 지울 것이 없습니다.');
-      const { data, error } = await sb.rpc('channel_forget'); if (error) throw error; draw(1); toast(`본문 ${data}건을 지웠습니다. 목록과 건수는 그대로입니다.`); }
     else if ('ssave' in d) { const rows = M.stockRows(pend.rows, pend.head, pend.cols); const { error } = await sb.rpc('replace_stock', { rows }); if (error) throw error; pend = null; await reload(1); toast(`${rows.length}개 상품의 재고를 저장했습니다.`); }
     else if ('scancel' in d) { pend = null; draw(1); }
     else if (d.next) { const s = +d.step; const { error } = s < 4 ? await sb.from('incoming').update({ step: s + 1 }).eq('id', d.next) : await sb.from('incoming').delete().eq('id', d.next); if (error) throw error; await reload(1); toast(s < 4 ? '다음 단계로 옮겼습니다.' : '입고 완료로 지웠습니다. 재고 파일도 새로 올려 주세요.'); }
@@ -273,7 +271,7 @@ document.addEventListener('submit', async ev => { ev.preventDefault();
       const { error } = await sb.from('incoming').insert({ code: p?.code || null, name, qty: +$('#inc-qty').value, eta: $('#inc-eta').value || null, note: $('#inc-note').value.trim() }); if (error) throw error; await reload(1); toast('입고 예정을 추가했습니다.'); }
     else if (ev.target.id === 'lform') { $('#lmsg').textContent = '확인 중'; const { error } = await sb.auth.signInWithPassword({ email: $('#lemail').value.trim(), password: $('#lpass').value }); if (error) $('#lmsg').textContent = '이메일이나 비밀번호가 맞지 않습니다.'; }
   } catch (err) { fail(err); } });
-addEventListener('hashchange', () => { find = ''; wipe = 0; if (m) draw(); });
+addEventListener('hashchange', () => { find = ''; if (m) draw(); });
 addEventListener('resize', () => { fit(); trim(); }); fit();
 
 // ---- 시작

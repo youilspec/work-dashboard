@@ -136,7 +136,8 @@ t "다시 목록에 나타나면 '목록에 있음'으로 돌아온다"    "$(S 
 psql "${P[@]}" -qAt -c "update channel_items set synced_at = now() - interval '40 days' where channel = 'naverpay' and kind = 'inquiry'"
 t "오래돼도 본문은 읽히고, 다른 결과가 들어와도 지워지지 않는다" "$(m "select count(*) from channel_texts") $(S delay "'[]'" 0) $(psql "${P[@]}" -qAt -c "select count(*) from channel_texts")" "2 naverpay/delay=replaced 2"
 t "발송지연도 목록에서 빠진 주문을 지우지 않는다"      "$(psql "${P[@]}" -qAt -c "select count(*) > 0, count(*) filter (where present) from channel_items where channel = 'naverpay' and kind = 'delay'")" "t|0"
-t "지우는 것은 직접 요청할 때뿐: 등록 계정만, 본문만, 목록은 남는다" "$(as authenticated "$OUT" "select channel_forget()" | grep -o 'permission denied') $(m "select channel_forget()") $(psql "${P[@]}" -qAt -c "select (select count(*) from channel_texts), (select count(*) from channel_items where channel = 'naverpay' and kind = 'inquiry')")" "permission denied 2 0|3"
+t "삭제 함수는 없다: 등록 계정도 본문을 지울 길이 없다" "$(m "select channel_forget()" | grep -o 'does not exist') $(m "delete from channel_texts returning 1" | grep -o 'permission denied') $(m "truncate channel_texts" | grep -o 'permission denied') $(psql "${P[@]}" -qAt -c "select count(*) from channel_texts")" "does not exist permission denied permission denied 2"
+t "로그인 계정이 부를 수 있는 채널 함수는 수신과 상태 조회 둘뿐이다" "$(psql "${P[@]}" -qAt -c "select string_agg(p.proname, ',' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like '%channel%' and has_function_privilege('authenticated', p.oid, 'execute')")" "channel_status,ingest_channels"
 
 echo "[답변 완료 임시 범위]"
 AR() { echo "jsonb_build_object('answered_range', jsonb_build_object('from', tt.day($1), 'to', tt.day($2), 'verified', ${3:-true}))"; }

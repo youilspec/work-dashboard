@@ -40,7 +40,7 @@ alter table channel_state add column if not exists range_from date;   -- 문의:
 alter table channel_state add column if not exists range_to date;     -- 문의: 조회 끝일
 
 -- 문의 본문과 답변 본문. 목록과 따로 두어 상세를 열 때만 한 건씩 읽습니다.
--- 자동 삭제는 없습니다. 보존 정책과 완전 수집 여부가 정해지기 전까지 목록에서 빠지거나 오래돼도 그대로 두고, 지우는 것은 channel_forget()을 직접 부를 때뿐입니다.
+-- 자동 삭제는 없습니다. 보존 정책과 완전 수집 여부가 정해지기 전까지 목록에서 빠지거나 오래돼도 그대로 두고, 로그인한 계정이 지울 수 있는 기능도 없습니다.
 -- 길이 제한(10000자)을 넘으면 앞부분만 두되, 원래 길이를 body_len, answer_len에 남겨 잘렸다는 것을 알 수 있게 합니다.
 create table if not exists channel_texts (
   channel text not null,
@@ -235,16 +235,9 @@ begin
   return jsonb_build_object('run_at', v_run, 'sections', outp);
 end $$;
 
--- 저장된 문의 본문과 답변 본문을 지금 모두 지웁니다(목록과 건수는 남김). 등록된 계정만 부를 수 있습니다.
-create or replace function channel_forget() returns int
-language plpgsql security definer set search_path = public as $$
-declare n int;
-begin
-  if not is_member() then raise exception 'permission denied'; end if;
-  delete from channel_texts where true;
-  get diagnostics n = row_count;
-  return n;
-end $$;
+-- 삭제 함수는 두지 않습니다. 보존·복구 정책이 정해지기 전에는 로그인한 계정이 화면이나 API로 본문을 지울 길이 없어야 합니다.
+-- (이전 초안의 channel_forget()은 등록 계정이면 누구나 모든 본문을 지울 수 있어 뺐습니다. 정리가 필요하면 프로젝트 소유자가 SQL Editor에서 직접 합니다.)
+drop function if exists channel_forget();
 
 drop function if exists channel_status();
 -- 화면에 보여 줄 채널별 상태. 한 번도 받은 적이 없으면 never, 성공했지만 90분이 지났으면 stale입니다.
@@ -260,8 +253,8 @@ begin
   left join channel_state t on t.channel = c.c and t.kind = k.k order by 1, 2 desc;
 end $$;
 
-revoke all on function ingest_channels(jsonb), channel_status(), channel_ingest_section(jsonb, timestamptz), channel_clean(text, int), channel_clean_body(text, int), channel_forget() from public, anon, authenticated;
-grant execute on function ingest_channels(jsonb), channel_status(), channel_forget() to authenticated;
+revoke all on function ingest_channels(jsonb), channel_status(), channel_ingest_section(jsonb, timestamptz), channel_clean(text, int), channel_clean_body(text, int) from public, anon, authenticated;
+grant execute on function ingest_channels(jsonb), channel_status() to authenticated;
 revoke all on channel_items, channel_state, channel_texts from anon, authenticated;
 grant select on channel_items, channel_texts to authenticated;
 grant all on channel_items, channel_state, channel_texts to service_role;
