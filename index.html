@@ -57,6 +57,7 @@ main.now{padding-block:14px 16px}
 .cover{font-weight:400}.pan .cover{margin:0 auto 0 14px;line-height:1}
 .cover select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:2px 4px}
 .none{color:var(--sub);font-size:14px;padding:6px 0}
+.more{flex:none;padding:6px 0 0;border-top:1px solid var(--line);color:var(--sub);font-size:13px;text-decoration:none}.more:hover{color:var(--ink);text-decoration:underline}
 @media(min-width:1120px){main.now{height:calc(100dvh/var(--z,1) - 47px);min-height:680px;display:flex;flex-direction:column}
 .grid{flex:1;min-height:0;grid-template-rows:minmax(0,1fr) minmax(0,1.08fr)}.now .sample{display:none}}
 .top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:26px}
@@ -145,6 +146,23 @@ button:disabled{opacity:.45;cursor:default}
 #login{max-width:340px;margin:16vh auto;padding:0 16px;display:grid;gap:14px}
 #login form{display:grid;gap:12px}#login .btn{min-height:44px}
 main section>p{margin-bottom:10px}dialog .acts:empty{display:none}dialog .acts{margin-bottom:10px}
+/* 세로로 세운 모니터: 두 줄 메뉴, 두 칸 다섯 줄로 화면 높이를 끝까지 씁니다 */
+@media(orientation:portrait) and (min-width:701px) and (min-height:1400px){
+nav{flex-wrap:wrap;overflow:visible;gap:0 22px}nav b{order:0;min-height:40px;display:flex;align-items:center;font-size:16px}
+nav time{order:1;flex:1 0 calc(100% - 140px);text-align:right;margin:0}nav a{order:2}
+main.now{height:calc(100dvh/var(--z,1) - var(--nav,87px));min-height:1080px;display:flex;flex-direction:column;padding-block:16px 14px}
+.now .sample{display:none}
+.now .strip{grid-template-columns:auto minmax(0,1fr);gap:16px 40px;padding-bottom:14px}.now .strip .stat{grid-column:1/-1}
+.now .strip .big{font-size:40px}.now .strip .chart{height:76px}
+.now .grid{flex:1;min-height:0;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1.15fr) minmax(0,1.15fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,1.1fr)}
+.now .grid .pan:nth-child(n){grid-column:auto;padding:14px 18px 10px;border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+.now .grid .pan:nth-child(1),.now .grid .pan:nth-child(3),.now .grid .pan:nth-child(6){padding-left:0;border-left:0}
+.now .grid .pan:nth-child(2),.now .grid .pan:nth-child(4),.now .grid .pan:nth-child(7){padding-right:0}
+.now .grid .pan:nth-child(5),.now .grid .pan:nth-child(8){grid-column:1/-1;padding-inline:0;border-left:0}
+.now .grid .pan:nth-child(8){border-bottom:0}
+.now .pan h2{font-size:16px;margin-bottom:6px}.now .it{padding:6px 0;font-size:15px}.now .st{padding:6px 0;font-size:15px;grid-template-columns:minmax(0,1fr) repeat(5,minmax(56px,84px))}
+.now .od{grid-template-columns:64px minmax(0,1fr) auto 70px}
+dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1))}}
 </style>
 </head>
 <body>

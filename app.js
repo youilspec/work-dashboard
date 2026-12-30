@@ -136,7 +136,25 @@ function gotRows(rows) {
 }
 
 // ---- 그리기
-function fit() { const w = innerWidth, h = innerHeight; document.documentElement.style.setProperty('--z', w < 1120 ? 1 : Math.min(2, Math.max(.88, Math.min(w / 1560, h / 800))).toFixed(3)); }
+function fit() {
+  const w = innerWidth, h = innerHeight, tall = h > w && w > 700 && h >= 1400, R = document.documentElement.style;
+  const z = tall ? Math.min(2.4, Math.max(1, Math.min(w / 1000, h / 1660))) : w < 1120 ? 1 : Math.min(2, Math.max(.88, Math.min(w / 1560, h / 800)));
+  R.setProperty('--z', z.toFixed(3));
+  const n = $('#nav'); if (n && n.offsetHeight) R.setProperty('--nav', n.offsetHeight + 'px');
+}
+// 칸 높이에 다 들어가지 않는 목록은 줄 중간에서 자르지 않고, 들어가는 만큼만 보여 준 뒤 나머지 건수를 적습니다.
+function trim() {
+  document.querySelectorAll('main.now .pan').forEach(p => {
+    const l = p.querySelector('.list'); p.querySelector('.more')?.remove(); if (!l) return;
+    const kids = [...l.children]; kids.forEach(k => k.hidden = false);
+    if (l.scrollHeight <= l.clientHeight + 1) return;
+    const more = document.createElement('a'); more.className = 'more'; more.href = p.querySelector('h2 a')?.getAttribute('href') || '#today'; more.textContent = '외 0건 더 보기'; p.append(more);
+    const bar = k => k?.classList.contains('steps'); let n = 0, i = kids.length - 1;
+    for (; i > 0 && l.scrollHeight > l.clientHeight + 1; i--) { kids[i].hidden = true; if (!bar(kids[i])) n++; }
+    if (i > 0 && bar(kids[i + 1])) { kids[i].hidden = true; n++; }
+    more.textContent = `외 ${n}건 더 보기`;
+  });
+}
 function draw(keep) {
   const v = cur(); $('#app').hidden = false; $('#login').hidden = true;
   const d = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(m.now);
@@ -144,6 +162,7 @@ function draw(keep) {
     `<time>${LIVE ? '' : '예시 데이터, '}${d} ${M.fmt(m.now).split(' ')[1]} <button class="link" data-re>새로고침</button></time>`;
   $('#view').className = v === 'today' ? 'now' : '';
   $('#view').innerHTML = S[v]() + (LIVE ? '' : '<p class="sample">주문, 금액, 이름, 재고는 모두 예시입니다.</p>');
+  fit(); trim();
   if (!keep) { scrollTo(0, 0); $('#nav [aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' }); }
 }
 function detail(id) {
@@ -211,7 +230,7 @@ document.addEventListener('submit', async ev => { ev.preventDefault();
     else if (ev.target.id === 'lform') { $('#lmsg').textContent = '확인 중'; const { error } = await sb.auth.signInWithPassword({ email: $('#lemail').value.trim(), password: $('#lpass').value }); if (error) $('#lmsg').textContent = '이메일이나 비밀번호가 맞지 않습니다.'; }
   } catch (err) { fail(err); } });
 addEventListener('hashchange', () => { find = ''; if (m) draw(); });
-addEventListener('resize', fit); fit();
+addEventListener('resize', () => { fit(); trim(); }); fit();
 
 // ---- 시작
 async function start() {
