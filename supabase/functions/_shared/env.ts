@@ -32,14 +32,13 @@ export const store = (db: SupabaseClient): Store => ({
     for (let i = 0; i < orders.length; i += 500) ok(await db.from('orders').upsert(orders.slice(i, i + 500)));
     for (let i = 0; i < items.length; i += 500) ok(await db.from('order_items').upsert(items.slice(i, i + 500)));
   },
-  async replaceInquiries(rows: InquiryRow[], boards: number[], runAt: string) {
-    for (let i = 0; i < rows.length; i += 500) ok(await db.from('inquiries').upsert(rows.slice(i, i + 500)));
-    ok(await db.from('inquiries').delete().in('board_no', boards).lt('synced_at', runAt));
-    ok(await db.from('inquiries').delete().not('board_no', 'in', `(${boards.join(',')})`));
+  async replaceInquiries(rows: InquiryRow[], runAt: string) {
+    // 한 번의 호출 = 한 트랜잭션. 지우기와 넣기, 성공 기록이 함께 되거나 함께 취소됩니다.
+    return ok(await db.rpc('replace_inquiries', { p_rows: rows, p_run_at: runAt })) as boolean;
   },
-  async inquiryState(good: boolean, message: string, count: number, at: string) {
-    // 실패했을 때는 마지막 성공 시각과 건수를 그대로 둡니다.
-    ok(await db.from('inquiry_state').upsert(good ? { id: 1, ok: true, message: '', count, ran_at: at, last_ok_at: at } : { id: 1, ok: false, message: message.slice(0, 300), ran_at: at }));
+  async inquiryState(_good: boolean, message: string, _count: number, at: string) {
+    // 실패 기록 전용입니다 (성공은 replace_inquiries가 기록). 더 새로운 기록이 있으면 덮지 않고, 마지막 성공 시각과 건수는 그대로 둡니다.
+    ok(await db.rpc('inquiry_failed', { p_message: message.slice(0, 300), p_run_at: at }));
   },
   async log(good: boolean, message: string, n: number) { await db.from('sync_log').insert({ ok: good, message: message.slice(0, 500), orders: n }); },
 });

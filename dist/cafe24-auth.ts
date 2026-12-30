@@ -10,8 +10,9 @@ interface Store {
   saveToken(t: Token): Promise<void>;
   upsert(orders: OrderRow[], items: ItemRow[]): Promise<void>;
   log(ok: boolean, message: string, orders: number): Promise<void>;
-  // 끝까지 성공한 수집 결과로 미답변 글 목록을 바꿉니다: rows를 넣고, 같은 게시판에서 이번에 오지 않은 글은 지웁니다.
-  replaceInquiries(rows: InquiryRow[], boards: number[], runAt: string): Promise<void>;
+  // 끝까지 성공한 수집 결과로 미답변 글 목록 전체를 한 번에 바꾸고 성공 상태를 함께 기록합니다.
+  // 전부 되거나 전혀 안 되어야 합니다. 더 새로운 수집이 이미 반영돼 있으면 바꾸지 않고 false를 돌려줍니다.
+  replaceInquiries(rows: InquiryRow[], runAt: string): Promise<boolean>;
   inquiryState(ok: boolean, message: string, count: number, at: string): Promise<void>;
 }
 // 저장하는 것은 이것뿐입니다. 본문, 이메일, 회원 아이디, IP, 주문번호, 작성자 이름은 받아도 버립니다.
@@ -152,12 +153,16 @@ async function articles(c: Cfg, token: string, board: number, from: string, to: 
 const yes = (v: unknown) => v === 'T' || v === true;
 // deno-lint-ignore no-explicit-any
 function mapArticle(a: any, board: number, now: Date): InquiryRow | null {
-  const no = Number(a?.article_no);
-  if (!Number.isFinite(no)) return null;
+  // 글 번호나 작성 시각을 읽지 못하면 그 글만 빼거나 값을 지어내지 않고 수집 전체를 실패로 돌립니다.
+  // 응답 모양이 예상과 다르다는 뜻이라, 그대로 진행하면 글이 조용히 빠질 수 있기 때문입니다.
+  const raw = a?.article_no, no = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(no) || no <= 0) throw new Error(`게시판 ${board}의 글 번호를 읽지 못했습니다.`);
   // 공지, 답글, 지워진 글, 이미 답변된 글은 뺍니다. 필드가 없으면 빼지 않습니다.
   if (yes(a.notice) || yes(a.deleted) || Number(a.reply_depth) > 0 || (a.reply_status != null && a.reply_status !== 'N')) return null;
+  const created = kst(a.created_date);
+  if (!created) throw new Error(`게시판 ${board} 글 ${no}의 작성 시각을 읽지 못했습니다.`);
   const pn = Number(a.product_no);
-  return { board_no: board, article_no: no, title: str(a.title).trim().slice(0, 80), created_at: kst(a.created_date) ?? now.toISOString(),
+  return { board_no: board, article_no: no, title: str(a.title).trim().slice(0, 80), created_at: created,
     product_no: Number.isFinite(pn) && pn > 0 ? pn : null, secret: yes(a.secret), synced_at: now.toISOString() };
 }
 // 돌려주는 값: 미답변 글 수. 연결되지 않았거나 중간에 실패하면 null이고, 그때는 기존 목록을 건드리지 않습니다.
@@ -168,11 +173,15 @@ async function syncInquiries(s: Store, c: Cfg, q: QnaCfg, f: F = fetch, now = ne
     if (!q.boards.length) throw new Error('Q&A 게시판 번호가 설정되지 않았습니다.');
     const token = await accessToken(s, c, f, now), seen = new Map<string, InquiryRow>();
     for (const board of q.boards) for (const [from, to] of windows(q.since, now)) {
-      for (const a of await articles(c, token, board, from, to, f, wait)) { const r = mapArticle(a, board, now); if (r) seen.set(`${board}:${r.article_no}`, r); }
+      for (const a of await articles(c, token, board, from, to, f, wait)) {
+        // 응답에 게시판 번호가 있는데 요청한 것과 다르면 엉뚱한 글이 섞인 것이므로 멈춥니다.
+        if (a?.board_no != null && Number(a.board_no) !== board) throw new Error(`게시판 ${board}를 요청했는데 다른 게시판의 글이 왔습니다.`);
+        const r = mapArticle(a, board, now); if (r) seen.set(`${board}:${r.article_no}`, r);
+      }
     }
     // 여기까지 왔으면 모든 게시판, 모든 구간, 모든 페이지를 읽은 것입니다.
-    await s.replaceInquiries([...seen.values()], q.boards, at);
-    await s.inquiryState(true, '', seen.size, at);
+    // 목록 교체와 성공 기록은 데이터베이스 안에서 한 번에 처리됩니다.
+    await s.replaceInquiries([...seen.values()], at);
     return seen.size;
   } catch (e) {
     await s.inquiryState(false, (e as Error).message, 0, at).catch(() => {});
@@ -212,14 +221,13 @@ const store = (db: SupabaseClient): Store => ({
     for (let i = 0; i < orders.length; i += 500) ok(await db.from('orders').upsert(orders.slice(i, i + 500)));
     for (let i = 0; i < items.length; i += 500) ok(await db.from('order_items').upsert(items.slice(i, i + 500)));
   },
-  async replaceInquiries(rows: InquiryRow[], boards: number[], runAt: string) {
-    for (let i = 0; i < rows.length; i += 500) ok(await db.from('inquiries').upsert(rows.slice(i, i + 500)));
-    ok(await db.from('inquiries').delete().in('board_no', boards).lt('synced_at', runAt));
-    ok(await db.from('inquiries').delete().not('board_no', 'in', `(${boards.join(',')})`));
+  async replaceInquiries(rows: InquiryRow[], runAt: string) {
+    // 한 번의 호출 = 한 트랜잭션. 지우기와 넣기, 성공 기록이 함께 되거나 함께 취소됩니다.
+    return ok(await db.rpc('replace_inquiries', { p_rows: rows, p_run_at: runAt })) as boolean;
   },
-  async inquiryState(good: boolean, message: string, count: number, at: string) {
-    // 실패했을 때는 마지막 성공 시각과 건수를 그대로 둡니다.
-    ok(await db.from('inquiry_state').upsert(good ? { id: 1, ok: true, message: '', count, ran_at: at, last_ok_at: at } : { id: 1, ok: false, message: message.slice(0, 300), ran_at: at }));
+  async inquiryState(_good: boolean, message: string, _count: number, at: string) {
+    // 실패 기록 전용입니다 (성공은 replace_inquiries가 기록). 더 새로운 기록이 있으면 덮지 않고, 마지막 성공 시각과 건수는 그대로 둡니다.
+    ok(await db.rpc('inquiry_failed', { p_message: message.slice(0, 300), p_run_at: at }));
   },
   async log(good: boolean, message: string, n: number) { await db.from('sync_log').insert({ ok: good, message: message.slice(0, 500), orders: n }); },
 });

@@ -79,6 +79,8 @@ tests/sql_test.sh -h <호스트> -U postgres <빈 데이터베이스>   # 접근
 카페24 게시판 글 중 답변하지 않은 글(`reply_status=N`)을 고객문의 칸에 "카페24 Q&A"로 보여 줍니다.
 
 - 전체 기간을 360일 이하 구간으로 나눠 100건씩 끝까지 읽습니다. 한 구간에 글이 너무 많으면 구간을 더 나눕니다.
+- 글 번호나 작성 시각을 읽지 못한 글이 하나라도 있으면 건너뛰지 않고 수집 전체를 실패로 처리합니다.
+- 목록 교체는 데이터베이스 함수 `replace_inquiries` 하나로 한 번에 합니다. 도중에 실패하면 전부 취소되고, 수집이 겹쳐 돌면 차례로 처리하며, 더 오래된 수집 결과로는 덮어쓰지 않습니다.
 - 모든 구간을 끝까지 읽었을 때만 목록을 바꿉니다. 중간에 실패하면 기존 목록을 그대로 두고 "연결되지 않았습니다"와 마지막 성공 시각을 보여 줍니다. 주문 수집에는 영향이 없습니다.
 - 저장하는 것: 게시판 번호, 글 번호, 제목(80자), 작성 시각, 상품 번호, 비밀글 여부. 본문, 이메일, 회원 아이디, IP, 주문번호, 작성자 이름은 저장하지 않습니다.
 
@@ -90,4 +92,5 @@ tests/sql_test.sh -h <호스트> -U postgres <빈 데이터베이스>   # 접근
 4. `cafe24-sync` 함수를 `dist/cafe24-sync.ts`로 다시 올리기
 5. 대시보드 설정에서 "다시 연결"로 동의
 
-게시판 API의 파라미터와 응답 필드 이름은 실제 응답으로 아직 확인하지 못했습니다.
+공식 문서(https://apidocs.cafe24.com/en/docs/admin/get-boards-by-board-no-articles)에서 확인한 것: 경로 `GET /boards/{board_no}/articles`, 권한 read_community, 한 번에 100건, 초당 40회.
+확인하지 못한 것(문서 페이지에서 표가 읽히지 않음): 요청 파라미터 이름 `reply_status`, `start_date`, `end_date`, `limit`, `offset`과 offset 상한, 응답 필드 이름 `articles`, `article_no`, `created_date`, `title`, `product_no`, `secret`, `notice`, `deleted`, `reply_depth`, `board_no`. 이름이 다르면 수집이 실패로 기록되고 목록은 바뀌지 않습니다.

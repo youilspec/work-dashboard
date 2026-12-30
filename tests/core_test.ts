@@ -1,11 +1,11 @@
 import { accessToken, authorizeUrl, fetchOrders, type InquiryRow, kst, mapArticle, mapOrder, Reauth, type Store, sync, syncInquiries, type Token, windows } from '../supabase/functions/_shared/core.ts';
-import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
+import { assert, assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
 
 const cfg = { mallId: 'shop', clientId: 'cid', clientSecret: 'sec', redirectUri: 'https://x.supabase.co/functions/v1/cafe24-auth', scope: 'mall.read_order' };
 const now = new Date('2026-12-30T06:00:00Z');
 // deno-lint-ignore no-explicit-any
-const mem = (t: Token | null) => { const s: any = { t, orders: [], items: [], logs: [], inq: [], qstate: null, replaced: null }; const store: Store = { getToken: () => Promise.resolve(s.t), saveToken: (n) => { s.t = n; return Promise.resolve(); }, upsert: (o, i) => { s.orders.push(...o); s.items.push(...i); return Promise.resolve(); }, log: (ok, m, n) => { s.logs.push([ok, m, n]); return Promise.resolve(); },
-  replaceInquiries: (rows, boards, at) => { s.inq = s.inq.filter((r: InquiryRow) => !boards.includes(r.board_no) || rows.some((n) => n.board_no === r.board_no && n.article_no === r.article_no)).filter((r: InquiryRow) => !rows.some((n) => n.board_no === r.board_no && n.article_no === r.article_no)).concat(rows); s.replaced = at; return Promise.resolve(); },
+const mem = (t: Token | null) => { const s: any = { t, orders: [], items: [], logs: [], inq: [], qstate: null, replaced: null, dbFail: false }; const store: Store = { getToken: () => Promise.resolve(s.t), saveToken: (n) => { s.t = n; return Promise.resolve(); }, upsert: (o, i) => { s.orders.push(...o); s.items.push(...i); return Promise.resolve(); }, log: (ok, m, n) => { s.logs.push([ok, m, n]); return Promise.resolve(); },
+  replaceInquiries: (rows, at) => { if (s.dbFail) return Promise.reject(new Error('db down')); s.inq = [...rows]; s.replaced = at; s.qstate = [true, '', rows.length]; return Promise.resolve(true); },
   inquiryState: (ok, m, n) => { s.qstate = [ok, m, n]; return Promise.resolve(); } }; return { s, store }; };
 const res = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const order = (n: number) => ({ order_id: `20261230-${String(n).padStart(7, '0')}`, order_date: '2026-12-30T14:22:00+09:00', payment_date: '2026-12-30T14:23:00+09:00', paid: 'T', canceled: 'F', payment_amount: '42800.00', billing_name: '홍길동', payment_method_name: ['카드'], order_place_id: 'NCHECKOUT', order_place_name: '네이버페이',
@@ -101,8 +101,29 @@ Deno.test('글 한 건: 제목과 최소 정보만 남기고 개인정보는 버
   assertEquals(Object.keys(r).sort(), ['article_no', 'board_no', 'created_at', 'product_no', 'secret', 'synced_at', 'title']);
   assertEquals([r.title.length, r.secret, r.product_no, r.created_at], [80, true, 25, '2026-12-01T01:00:00.000Z']);
   assert(!/홍길동|hong|1\.2\.3\.4|본문|20261230-0000001|길동/.test(JSON.stringify(r)));
-  assertEquals([mapArticle(art(1, '2026-12-01', { notice: 'T' }), 6, now), mapArticle(art(1, '2026-12-01', { reply_depth: 1 }), 6, now), mapArticle(art(1, '2026-12-01', { deleted: 'T' }), 6, now), mapArticle(art(1, '2026-12-01', { reply_status: 'C' }), 6, now), mapArticle({ title: 'x' }, 6, now)], [null, null, null, null, null]);
+  assertEquals([mapArticle(art(1, '2026-12-01', { notice: 'T' }), 6, now), mapArticle(art(1, '2026-12-01', { reply_depth: 1 }), 6, now), mapArticle(art(1, '2026-12-01', { deleted: 'T' }), 6, now), mapArticle(art(1, '2026-12-01', { reply_status: 'C' }), 6, now)], [null, null, null, null]);
   assertEquals(mapArticle({ article_no: '9', created_date: '2026-12-01 10:00:00' }, 6, now)!.article_no, 9);
+});
+Deno.test('글 번호나 작성 시각을 읽지 못하면 건너뛰거나 지어내지 않고 오류를 낸다', () => {
+  for (const bad of [undefined, null, '', 'abc', '12a', 0, -3, 1.5, NaN, {}, [], true]) assertThrows(() => mapArticle(art(1, '2026-12-01', { article_no: bad }), 6, now), Error, '글 번호');
+  assertThrows(() => mapArticle({ title: 'x' }, 6, now), Error, '글 번호');
+  for (const bad of [undefined, null, '', '없음', '2026-13-45']) assertThrows(() => mapArticle(art(1, '2026-12-01', { created_date: bad }), 6, now), Error, '작성 시각');
+});
+Deno.test('잘못된 글이 하나라도 섞이면 수집 전체가 실패하고 기존 목록이 남는다', async () => {
+  const old = [{ board_no: 6, article_no: 5, title: '기존 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+  const good = Array.from({ length: 120 }, (_, i) => art(i + 1, '2026-12-10'));
+  for (const [bad, why] of [[art(500, '2026-12-11', { article_no: null }), '글 번호'], [{ ...art(501, '2026-12-11'), created_date: undefined }, '작성 시각'], [art(502, '2026-12-11', { article_no: 'x9' }), '글 번호'], [art(503, '2026-12-11', { board_no: 7 }), '다른 게시판']] as const) {
+    const a = live(); a.s.inq = [...old];
+    // deno-lint-ignore no-explicit-any
+    const f = ((u: string) => { const o = +new URL(u).searchParams.get('offset')!; const all: any[] = [...good, bad]; return Promise.resolve(res({ articles: new URL(u).searchParams.get('end_date') === '2026-12-30' ? all.slice(o, o + 100) : [] })); }) as typeof fetch;
+    assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, f, now, nowait), null);
+    assertEquals(a.s.inq, old); assertEquals(a.s.replaced, null); assertEquals(a.s.qstate[0], false); assert(a.s.qstate[1].includes(why), a.s.qstate[1]);
+  }
+});
+Deno.test('데이터베이스 교체가 실패하면 실패로 기록하고 성공으로 표시하지 않는다', async () => {
+  const a = live(); a.s.dbFail = true; a.s.inq = [{ board_no: 6, article_no: 5 }];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, board([art(1, '2026-12-10')]), now, nowait), null);
+  assertEquals(a.s.inq, [{ board_no: 6, article_no: 5 }]); assertEquals(a.s.qstate, [false, 'db down', 0]);
 });
 Deno.test('오래된 글까지 모든 구간과 페이지를 읽고, 답변된 글은 목록에서 빠진다', async () => {
   const all = [art(1, '2019-03-02'), art(2, '2022-07-15'), ...Array.from({ length: 230 }, (_, i) => art(100 + i, '2026-12-10')), art(900, '2026-12-30'), art(901, '2026-12-29', { notice: 'T' })];
