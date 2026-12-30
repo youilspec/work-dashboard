@@ -22,7 +22,19 @@ small,.sub{font-size:13px;color:var(--sub)}
 .hot{color:var(--hot);font-weight:600}
 .app{zoom:var(--z,1)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-nav{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;gap:22px;padding:0 clamp(16px,2vw,28px);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.mast{position:sticky;top:0;z-index:5;background:var(--bg)}
+#sync-alert{display:flex;align-items:center;gap:12px;padding:12px clamp(16px,2vw,28px);background:light-dark(#fff1ed,#351e1b);border-bottom:1px solid light-dark(#e8aaa0,#88483d);box-shadow:inset 5px 0 var(--hot);color:light-dark(#7f2314,#ffcabf)}
+#sync-alert strong{display:block;font-size:16px;line-height:1.4}
+#sync-alert p{font-size:14px;margin-top:3px}
+#sync-alert small{display:block;color:inherit;font-size:13px;margin-top:3px}
+#sync-alert a{flex:none;margin-left:auto;border:1px solid currentColor;border-radius:6px;text-decoration:none;font-size:14px;padding:7px 12px;font-weight:600;color:inherit}
+#sync-alert a:hover{background:var(--bg)}
+#sync-alert .mark{flex:none;display:grid;place-items:center;width:24px;height:24px;border:2px solid currentColor;border-radius:50%;font-weight:700}
+@media(max-width:700px){#sync-alert{align-items:flex-start;gap:5px;flex-direction:column;padding-block:10px}
+#sync-alert .mark{display:none}#sync-alert strong{font-size:15px}#sync-alert p,#sync-alert small{font-size:13px}
+#sync-alert a{margin:0;border:0;padding:3px 0;text-decoration:underline;text-underline-offset:3px}}
+@media(max-height:480px){.mast{position:static}}
+nav{background:var(--bg);display:flex;align-items:center;gap:22px;padding:0 clamp(16px,2vw,28px);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
 nav b{flex:none;margin-right:10px}
 nav a{flex:none;display:flex;gap:4px;align-items:center;min-height:46px;color:var(--sub);text-decoration:none;font-size:14px;border-bottom:2px solid transparent}
 nav a:hover{color:var(--ink)}nav a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--ink)}
@@ -58,7 +70,7 @@ main.now{padding-block:14px 16px}
 .cover select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:2px 4px}
 .none{color:var(--sub);font-size:14px;padding:6px 0}
 .more{flex:none;padding:6px 0 0;border-top:1px solid var(--line);color:var(--sub);font-size:13px;text-decoration:none}.more:hover{color:var(--ink);text-decoration:underline}
-@media(min-width:1120px){main.now{height:calc(100dvh/var(--z,1) - 47px);min-height:680px;display:flex;flex-direction:column}
+@media(min-width:1120px){main.now{height:calc(100dvh/var(--z,1) - var(--nav,47px));min-height:680px;display:flex;flex-direction:column}
 .grid{flex:1;min-height:0;grid-template-rows:minmax(0,1fr) minmax(0,1.08fr)}.now .sample{display:none}}
 .top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:26px}
 .btn{min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:6px;white-space:nowrap;font-weight:500;display:inline-flex;align-items:center;justify-content:center}
@@ -176,15 +188,22 @@ dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1))}}
 <p class="sub" id="lmsg" role="status"></p>
 </div>
 <div class="app" id="app" hidden>
+<div class="mast" id="mast">
 <nav aria-label="메뉴" id="nav"></nav>
+<div id="sync-alert" hidden>
+<span class="mark" aria-hidden="true">!</span>
+<div id="sync-text" role="alert" aria-atomic="true"></div>
+<a id="sync-settings" href="#setup">연결 설정</a>
+</div>
+</div>
 <main id="view"></main>
 </div>
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="model.js"></script>
+<script src="model.js?v=sync-alert1"></script>
 <script src="sample.js"></script>
 <script>if(window.DASH_CONFIG&&DASH_CONFIG.supabaseUrl)document.write('<script src="vendor/supabase.js"><\/script>')</script>
-<script src="app.js"></script>
+<script src="app.js?v=sync-alert1"></script>
 </body>
 </html>

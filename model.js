@@ -20,6 +20,34 @@
     const p = {}; for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: KST, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(d))) p[x.type] = x.value;
     return `${p.month}.${p.day} ${p.hour}:${p.minute}`;
   }
+  // 연결 토큰이 남아 있어도 실제 수집은 실패할 수 있다. 오류 원문은 화면에 노출하지 않는다.
+  function cafe24Issue(message) {
+    const s = String(message || '').replace(/\+/g, ' ');
+    if (/invalid[_ ]scope|insufficient[_ ]scope|scope.+invalid|권한(이|이 아직)? (없|부족)/i.test(s)) return 'scope';
+    if (/로그인.{0,8}실패|인증.{0,8}(거절|실패|만료|필요)|연결이 만료|invalid[_ ](?:token|grant)|unauthorized|\(401\)|2차\s*인증|허용.{0,8}IP|IP.{0,16}(차단|불가|허용|denied|blocked|not allowed)/i.test(s)
+        && !/\(5\d\d\)|\(429\)/.test(s)) return 'login';
+    if (/\(403\)|forbidden/i.test(s)) return 'access';
+    return 'other';
+  }
+  function syncAlert(status, now = Date.now()) {
+    const { connected, last_ok, last_run, last_message } = status;
+    if (last_ok === false) {
+      const issue = cafe24Issue(last_message);
+      if (issue === 'login') return { kind: issue, title: '카페24 로그인 실패로 주문 데이터를 수집하지 못했습니다.',
+        help: '이전 주문만 표시됩니다. 카페24에 직접 로그인하고, IP가 바뀌었다면 허용 IP와 2차 인증을 확인해 주세요.' };
+      if (issue === 'scope') return { kind: issue, title: '카페24 조회 권한이 부족해 주문을 수집하지 못했습니다.',
+        help: '카페24 앱의 주문 읽기 권한을 확인해 주세요.' };
+      if (issue === 'access') return { kind: issue, title: '카페24가 접근을 거부해 주문을 수집하지 못했습니다.',
+        help: '카페24 로그인 상태와 허용 IP, 앱 권한을 확인해 주세요.' };
+      if (connected !== false) return { kind: 'other', title: '카페24 주문 수집에 실패했습니다.',
+        help: '저장된 주문만 표시합니다. 설정에서 수집 상태를 확인해 주세요.' };
+    }
+    if (connected === false) return { kind: 'offline', title: '카페24 연결이 끊겨 주문을 수집할 수 없습니다.',
+      help: '설정에서 카페24 연결을 확인해 주세요.' };
+    if (last_run && now - Date.parse(last_run) >= 30 * 60000) return { kind: 'late',
+      title: '카페24 주문 수집 기록이 30분 이상 갱신되지 않았습니다.', help: '저장된 주문만 표시합니다. 자동 수집 상태를 확인해 주세요.' };
+    return null;
+  }
   function channel(id, name, market) {
     const s = [id, name, market].join(' ').toLowerCase();
     if (/naver|ncheckout|네이버/.test(s)) return '네이버';
@@ -120,5 +148,5 @@
     }
     return out;
   }
-  g.DashModel = { build, bizDays, age, fmt, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  g.DashModel = { build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

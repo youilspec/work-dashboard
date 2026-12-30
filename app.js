@@ -17,6 +17,30 @@ const num = v => v == null ? '<span class="sub">-</span>' : v;
 const etaT = d => d ? `${+d.slice(5, 7)}.${+d.slice(8)} (${'일월화수목금토'[new Date(d + 'T00:00:00Z').getUTCDay()]})` : '미정';
 const soon = '아직 연결하지 않았습니다.';
 
+// 최신 실행 시각은 실패한 시각일 수도 있다. 성공 기록을 모르면 주문에 실제로 저장된 시각만 표시한다.
+let lastSuccess = null, savedAt = null, connectError = '';
+function orderAlert() {
+  const alert = M.syncAlert(info);
+  if (!alert) return null;
+  const times = [];
+  if (info.last_ok === false && info.last_run) times.push('수집 실패 ' + M.fmt(info.last_run));
+  if (lastSuccess && (!savedAt || Date.parse(lastSuccess) >= savedAt)) times.push('마지막 성공 ' + M.fmt(lastSuccess));
+  else if (savedAt) times.push('최근 주문 저장 ' + M.fmt(savedAt));
+  else times.push('마지막 성공 시각 미확인');
+  return { ...alert, time: times.join('  ·  ') };
+}
+function showSyncAlert() {
+  const box = $('#sync-alert');
+  const notices = LIVE ? [orderAlert()].filter(Boolean) : [];
+  if (LIVE && connectError && !notices.length) notices.push({ title: connectError, help: '설정에서 연결 상태를 확인해 주세요.' });
+  const html = notices.map(x => '<strong>' + e(x.title) + '</strong><p>' + e(x.help) + '</p>' +
+    (x.time ? '<small>' + e(x.time) + '</small>' : '')).join('');
+  const text = $('#sync-text');
+  if (text.innerHTML !== html) text.innerHTML = html;
+  box.hidden = !notices.length;
+  $('#sync-settings').hidden = cur() === 'setup';
+}
+
 // ---- 데이터 불러오기
 async function load() {
   if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); Q = s.Q; Msg = s.Msg; return; }
@@ -29,6 +53,8 @@ async function load() {
     one(sb.from('done_marks').select('key')), one(sb.rpc('dashboard_status'))]);
   done.clear(); for (const r of marks) done.add(r.key);
   info = (Array.isArray(st) ? st[0] : st) || {};
+  if (info.last_ok && info.last_run) lastSuccess = info.last_run;
+  savedAt = orders.reduce((at, o) => Math.max(at, Date.parse(o.synced_at) || 0), 0);
   m = M.build({ now: new Date(), orders, stock, incoming }); Q = []; Msg = [];
 }
 async function mark(id, on) {
@@ -110,9 +136,13 @@ msg() { const l = live(Msg, x => x.id); return top_('메시지', '업무 카카�
   `<div class="head">${tabs('msg', [['전체', l.length], ...['카카오톡', '메일'].map(c => [c, l.filter(x => x.ch === c).length])])}</div>` + (l.filter(x => F.msg === '전체' || x.ch === F.msg).map(msgRow).join('') || '<p class="empty">새 메시지가 없습니다.</p>')); },
 setup() {
   if (!LIVE) return top_('설정', '아직 서버를 연결하지 않아 예시 데이터로 보여 주고 있습니다') + `<p class="empty">config.js에 Supabase 주소와 공개 키를 넣으면 로그인 화면과 실제 데이터로 바뀝니다. 순서는 저장소의 README.md에 있습니다.</p>`;
-  const ex = info.refresh_expires_at ? new Date(info.refresh_expires_at) : null;
+  const alert = orderAlert();
+  const expiry = !alert && info.refresh_expires_at ? '<br><small>현재 연결 만료 예정 ' + M.fmt(info.refresh_expires_at) + ' · 주문 수집 중 자동 갱신</small>' : '';
+  const status = alert ? '<span class="hot">' + e(alert.title) + '</span><br><small>' + e(alert.time) + '</small>'
+    : info.last_run ? '마지막 수집 ' + M.fmt(info.last_run) + ', 주문 ' + info.last_orders + '건' : '아직 주문 수집 기록이 없습니다.';
   return top_('설정', e(user.email), `<button class="btn" data-out>로그아웃</button>`) +
-`<section><div class="head"><h2>카페24</h2></div><p>${info.connected ? `연결됨. 마지막 수집 ${info.last_run ? M.fmt(info.last_run) : '없음'}${info.last_ok === false ? `, <span class="hot">실패: ${e(info.last_message)}</span>` : info.last_run ? `, 주문 ${info.last_orders ?? 0}건` : ''}${ex ? `<br><small>10분마다 자동으로 수집하는 동안에는 연결이 유지됩니다. 수집이 멈추면 ${M.fmt(ex)}에 연결이 끊깁니다.</small>` : ''}` : '연결되지 않았습니다. 쇼핑몰 대표 운영자 계정으로 연결해 주세요.'}</p>
+`<section><div class="head"><h2>카페24</h2></div><p>${status}${expiry}</p>
+<p class="sub">주문은 10분마다 수집합니다. 로그인에 실패했다면 카페24에 직접 로그인한 뒤 필요할 때만 다시 연결하고 수집 결과를 확인해 주세요.</p>
 <div class="acts"><button class="btn${info.connected ? '' : ' main'}" data-c24>${info.connected ? '다시 연결' : '카페24 연결'}</button>${info.connected ? '<button class="btn main" data-sync>지금 수집</button>' : ''}</div></section>
 <section><div class="head"><h2>이지어드민 재고</h2><span class="sub">${info.stock_at ? `마지막으로 올린 때 ${M.fmt(info.stock_at)}, ${Object.values(m.P).filter(p => p.stock != null).length}개 상품` : '아직 올린 적이 없습니다'}</span></div>
 <p class="sub">이지어드민에서 내려받은 재고 엑셀을 고르거나, 표를 복사해 아래 칸에 붙여 넣으세요. 올리면 이전 재고를 모두 바꿉니다.</p>
@@ -140,7 +170,7 @@ function fit() {
   const w = innerWidth, h = innerHeight, tall = h > w && w > 700 && h >= 1400, R = document.documentElement.style;
   const z = tall ? Math.min(2.4, Math.max(1, Math.min(w / 1000, h / 1660))) : w < 1120 ? 1 : Math.min(2, Math.max(.88, Math.min(w / 1560, h / 800)));
   R.setProperty('--z', z.toFixed(3));
-  const n = $('#nav'); if (n && n.offsetHeight) R.setProperty('--nav', n.offsetHeight + 'px');
+  const n = $('#mast'); if (n && n.offsetHeight) R.setProperty('--nav', n.offsetHeight + 'px');
 }
 // 칸 높이에 다 들어가지 않는 목록은 줄 중간에서 자르지 않고, 들어가는 만큼만 보여 준 뒤 나머지 건수를 적습니다.
 function trim() {
@@ -160,6 +190,7 @@ function draw(keep) {
   const d = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(m.now);
   $('#nav').innerHTML = '<b>업무 대시보드</b>' + Object.entries(V).map(([k, n]) => { const c = badge[k]?.(); return `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${n}${c ? `<span>${c}</span>` : ''}</a>`; }).join('') +
     `<time>${LIVE ? '' : '예시 데이터, '}${d} ${M.fmt(m.now).split(' ')[1]} <button class="link" data-re>새로고침</button></time>`;
+  showSyncAlert();
   $('#view').className = v === 'today' ? 'now' : '';
   $('#view').innerHTML = S[v]() + (LIVE ? '' : '<p class="sample">주문, 금액, 이름, 재고는 모두 예시입니다.</p>');
   fit(); trim();
@@ -207,7 +238,25 @@ document.addEventListener('click', async ev => {
     else if (d.day) $('#day').textContent = d.day;
     else if ('out' in d) { await sb.auth.signOut(); location.reload(); }
     else if ('c24' in d) { const { data, error } = await sb.functions.invoke('cafe24-auth', { method: 'POST', body: {} }); if (error) throw new Error(await fnErr(error)); location.href = data.url; }
-    else if ('sync' in d) { b.disabled = true; b.textContent = '수집 중'; const { data, error } = await sb.functions.invoke('cafe24-sync', { method: 'POST', body: {} }); if (error) throw new Error(await fnErr(error)); await reload(1); toast(`주문 ${data.orders}건을 수집했습니다.`); }
+    else if ('sync' in d) {
+      b.disabled = true; b.textContent = '수집 중';
+      try {
+        const { data, error } = await sb.functions.invoke('cafe24-sync', { method: 'POST', body: {} });
+        if (error) {
+          // 실패 기록도 즉시 읽는다. 대시보드 세션 자체의 401은 카페24 로그인 실패가 아니다.
+          const reason = await fnErr(error);
+          await reload(1);
+          if (error.context?.status === 409 && !M.syncAlert(info)) {
+            info = { ...info, last_ok: false, last_run: new Date().toISOString(), last_message: reason };
+            draw(1);
+          }
+          toast(M.syncAlert(info)?.title || '수집 요청에 실패했습니다. 설정에서 상태를 확인해 주세요.');
+          return;
+        }
+        await reload(1);
+        toast(`주문 ${data.orders}건을 수집했습니다.`);
+      } finally { b.disabled = false; b.textContent = '지금 수집'; }
+    }
     else if ('ssave' in d) { const rows = M.stockRows(pend.rows, pend.head, pend.cols); const { error } = await sb.rpc('replace_stock', { rows }); if (error) throw error; pend = null; await reload(1); toast(`${rows.length}개 상품의 재고를 저장했습니다.`); }
     else if ('scancel' in d) { pend = null; draw(1); }
     else if (d.next) { const s = +d.step; const { error } = s < 4 ? await sb.from('incoming').update({ step: s + 1 }).eq('id', d.next) : await sb.from('incoming').delete().eq('id', d.next); if (error) throw error; await reload(1); toast(s < 4 ? '다음 단계로 옮겼습니다.' : '입고 완료로 지웠습니다. 재고 파일도 새로 올려 주세요.'); }
@@ -239,12 +288,34 @@ async function start() {
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
   const enter = async s => {
     user = s?.user || null;
-    if (!user) { $('#app').hidden = true; $('#login').hidden = false; return; }
-    try { await load(); draw(); const h = new URLSearchParams(location.search).get('cafe24'); if (h) { history.replaceState(null, '', location.pathname + '#setup'); draw(); toast(h === 'ok' ? '카페24를 연결했습니다. "지금 수집"을 눌러 주세요.' : '카페24 연결에 실패했습니다: ' + h); } }
+    if (!user) { lastSuccess = savedAt = m = null; connectError = ''; $('#app').hidden = true; $('#login').hidden = false; return; }
+    try {
+      await load();
+      const h = new URLSearchParams(location.search).get('cafe24');
+      if (h) {
+        history.replaceState(null, '', location.pathname + '#setup');
+        if (h === 'ok') toast('카페24를 연결했습니다. "지금 수집"을 눌러 주세요.');
+        else connectError = M.cafe24Issue(h) === 'scope' ? '카페24가 요청한 앱 권한을 거부했습니다.' : '카페24 연결에 실패했습니다.';
+      }
+      draw();
+    }
     catch (err) { $('#app').hidden = true; $('#login').hidden = false; const no = /permission|denied|JWT/i.test(err.message || ''); if (no) sb.auth.signOut().catch(() => {}); $('#lmsg').textContent = no ? '이 계정은 볼 수 있는 권한이 없습니다. (' + (err.message || '') + ')' : '불러오지 못했습니다: ' + (err.message || err); }
   };
   let last; sb.auth.onAuthStateChange((_, s) => { const id = s?.user?.id || ''; if (id !== last) { last = id; setTimeout(() => enter(s), 0); } });
-  setInterval(() => { if (user && !document.hidden && !$('#dlg').open && !pend && !document.activeElement?.matches('input,textarea,select')) reload(1); }, 5 * 6e4);
+  // 입력 중에는 본문을 바꾸지 않고 실패 상태만 확인한다. 복구 표시는 데이터를 다시 읽은 후 해제한다.
+  async function refresh() {
+    if (!user || document.hidden || !m) return;
+    if (!$('#dlg').open && !pend && !document.activeElement?.matches('input,textarea,select')) return reload(1);
+    const { data, error } = await sb.rpc('dashboard_status');
+    const next = Array.isArray(data) ? data[0] : data;
+    if (!error && next && M.syncAlert(next) && user) {
+      info = next; showSyncAlert(); fit(); trim();
+    }
+  }
+  setInterval(refresh, 5 * 6e4);
+  document.addEventListener('visibilitychange', () => {
+    if (m && Date.now() - m.now >= 5 * 6e4) refresh();
+  });
 }
 start();
 }
