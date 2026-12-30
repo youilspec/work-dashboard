@@ -1,29 +1,30 @@
--- 네이버페이센터와 톡체크아웃 관리자 화면에서 읽어 온 문의와 발송지연을 받아 두는 자리입니다.
+-- 네이버페이센터와 톡체크아웃 관리자 화면에서 읽어 온 문의, 발송지연, 미발송 주문의 발송기한, 취소·반품 건수를 받아 두는 자리입니다.
 -- 0001_init.sql 다음에 실행합니다. 카페24 Q&A 초안(0002)과는 서로 독립이라 어느 쪽만 적용해도 됩니다.
 -- 고객 이름, 아이디, 연락처, 주소는 받지도 저장하지도 않습니다. 문의 본문과 답변 본문은 별도 표(channel_texts)에 두고 등록된 계정만, 보존 기간 안에서만 읽습니다.
 
 create table if not exists channel_items (
   channel text not null check (channel in ('naverpay', 'talkcheckout')),
-  kind text not null check (kind in ('inquiry', 'delay')),
+  kind text not null check (kind in ('inquiry', 'delay', 'pending')),  -- pending: 아직 발송하지 않은 주문 (발송기한이 가까운지 보려고 받음)
   ext_key text not null,                 -- 채널의 문의번호나 주문번호를 한 방향으로 바꾼 값. 원래 번호는 저장하지 않습니다.
   tail text not null,                    -- 원래 번호의 끝 4자리 (관리자 화면에서 찾을 때 대조용)
   category text,                         -- 문의 유형 (배송, 상품, 교환 등)
   product text,                          -- 상품명
   title text,                            -- 문의 제목 (있을 때만, 80자까지)
-  status text not null check (status in ('waiting', 'answered', 'delayed')),
-  opened_at timestamptz not null,        -- 문의: 접수 시각, 발송지연: 결제 시각
-  due_on date,                           -- 발송지연: 발송기한
+  status text not null check (status in ('waiting', 'answered', 'delayed', 'pending')),
+  opened_at timestamptz not null,        -- 문의: 접수 시각, 발송지연과 미발송: 결제 시각
+  due_on date,                           -- 발송지연과 미발송: 관리자 화면에 적힌 발송기한
   closed_at timestamptz,                 -- 문의: 답변한 시각
   synced_at timestamptz not null,
   primary key (channel, kind, ext_key),
   check ((kind = 'delay') = (status = 'delayed')),
+  check ((kind = 'pending') = (status = 'pending' and due_on is not null)),
   check ((status = 'answered') = (closed_at is not null))
 );
 
 -- 채널과 종류마다 마지막 수집 결과 한 줄. 정책을 만들지 않으므로 channel_status() 함수로만 읽습니다.
 create table if not exists channel_state (
   channel text not null check (channel in ('naverpay', 'talkcheckout')),
-  kind text not null check (kind in ('inquiry', 'delay')),
+  kind text not null check (kind in ('inquiry', 'delay', 'pending', 'claims')),  -- claims: 취소·반품·교환 건수만 (목록 없음)
   code text not null check (code in ('ok', 'reauth', 'error', 'partial', 'invalid')),
   message text,
   count int,                             -- 마지막으로 성공했을 때의 건수
@@ -38,6 +39,7 @@ alter table channel_state add column if not exists answered_to date;
 alter table channel_state add column if not exists verified boolean;     -- 발송지연: 지연 필터가 실제로 걸린 것을 확인했는가
 alter table channel_state add column if not exists range_from date;   -- 문의: 마지막 성공 때 관리자 화면에 실제로 지정돼 있던 조회 시작일
 alter table channel_state add column if not exists range_to date;     -- 문의: 조회 끝일
+alter table channel_state add column if not exists counts jsonb;      -- claims: 마지막 성공 때의 취소, 반품, 교환 건수
 
 -- 문의 본문과 답변 본문. 목록과 따로 두어 상세를 열 때만 한 건씩 읽습니다.
 -- 자동 삭제는 없습니다. 보존 정책과 완전 수집 여부가 정해지기 전까지 목록에서 빠지거나 오래돼도 그대로 두고, 로그인한 계정이 지울 수 있는 기능도 없습니다.
@@ -93,7 +95,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   ch text := s ->> 'channel'; kd text := s ->> 'kind'; st text := s ->> 'status';
   prev_ran timestamptz; today date := (p_run at time zone 'Asia/Seoul')::date; r_from date; r_to date; a_from date; a_to date; fv boolean; cap int := 10000;
-  bad text; n int; msg text;
+  bad text; n int; msg text; cj jsonb;
 begin
   select ran_at into prev_ran from channel_state where channel = ch and kind = kd;
   if prev_ran is not null and prev_ran >= p_run then
@@ -108,10 +110,25 @@ begin
   end if;
 
   begin
-    select string_agg(k, ', ') into bad from jsonb_object_keys(s) k where k not in ('channel', 'kind', 'status', 'message', 'range', 'answered_range', 'filter_verified', 'total', 'complete', 'items');
+    select string_agg(k, ', ') into bad from jsonb_object_keys(s) k where k not in ('channel', 'kind', 'status', 'message', 'range', 'answered_range', 'filter_verified', 'total', 'complete', 'items', 'counts');
     if bad is not null then raise exception '구역에 받지 않는 항목이 있습니다: %', bad; end if;
     if st is distinct from 'ok' then raise exception 'status는 ok, reauth, error, partial 중 하나여야 합니다.'; end if;
     if s -> 'complete' is distinct from 'true'::jsonb then raise exception '끝까지 읽었다는 표시(complete: true)가 없습니다.'; end if;
+    if kd = 'claims' then
+      -- 취소·반품·교환은 관리자 화면에 표시된 진행 중 건수만 받습니다. 주문이나 고객 정보는 받지 않습니다.
+      cj := s -> 'counts';
+      if s ? 'items' or s ? 'total' or s ? 'range' or s ? 'answered_range' or s ? 'filter_verified' then raise exception '취소·반품 구역에는 counts만 넣습니다.'; end if;
+      if jsonb_typeof(cj) is distinct from 'object' then raise exception '취소·반품 건수(counts)가 없습니다.'; end if;
+      select string_agg(k, ', ') into bad from jsonb_object_keys(cj) k where k not in ('cancel', 'return', 'exchange');
+      if bad is not null then raise exception 'counts에 받지 않는 항목이 있습니다: %', bad; end if;
+      if not (cj ? 'cancel' and cj ? 'return') then raise exception 'counts에는 cancel과 return이 꼭 있어야 합니다. 읽지 못했으면 0으로 채우지 말고 status를 error로 보냅니다.'; end if;
+      if exists (select 1 from jsonb_each(cj) e where jsonb_typeof(e.value) <> 'number' or e.value::text !~ '^\d{1,6}$') then raise exception 'counts의 값은 0 이상의 정수여야 합니다.'; end if;
+      select sum(e.value::text::int) into n from jsonb_each(cj) e;
+      insert into channel_state (channel, kind, code, message, count, ran_at, last_ok_at, counts) values (ch, kd, 'ok', null, n, p_run, p_run, cj)
+      on conflict (channel, kind) do update set code = 'ok', message = null, count = excluded.count, ran_at = excluded.ran_at, last_ok_at = excluded.last_ok_at, counts = excluded.counts;
+      return jsonb_build_object('channel', ch, 'kind', kd, 'result', 'replaced', 'count', n);
+    end if;
+    if s ? 'counts' then raise exception 'counts는 취소·반품 구역에만 넣습니다.'; end if;
     if jsonb_typeof(s -> 'items') is distinct from 'array' then raise exception 'items가 목록이 아닙니다.'; end if;
     n := jsonb_array_length(s -> 'items');
     if n > 500 then raise exception '한 구역은 500건까지 받습니다. (%건)', n; end if;
@@ -136,6 +153,9 @@ begin
         raise exception '답변 완료 건이 있는데 그 조회 기간(answered_range)이 없습니다.';
       end if;
       if s ? 'filter_verified' then raise exception '문의 구역에는 filter_verified를 넣지 않습니다.'; end if;
+    elsif kd = 'pending' then
+      -- 아직 발송하지 않은 주문 전체와 관리자 화면에 적힌 발송기한. 기한을 계산하지 않고 화면 값을 그대로 받습니다.
+      if s ? 'range' or s ? 'answered_range' or s ? 'filter_verified' then raise exception '미발송 주문 구역에는 range와 filter_verified를 넣지 않습니다.'; end if;
     else
       if s ? 'range' or s ? 'answered_range' then raise exception '발송지연은 현재 목록 전체를 받으므로 range를 넣지 않습니다.'; end if;
       -- 지연 필터가 실제로 걸렸는지 확인했는가. 확인하지 못했으면 false로 보내고, 화면은 0건이어도 0건으로 확정하지 않습니다.
@@ -155,10 +175,11 @@ begin
       or (i ? 'due_on' and jsonb_typeof(i -> 'due_on') <> 'null' and i ->> 'due_on' !~ '^\d{4}-\d\d-\d\d$')
       or (kd = 'inquiry' and coalesce(i ->> 'status', '') not in ('waiting', 'answered'))
       or (kd = 'delay' and i ->> 'status' is distinct from 'delayed')
+      or (kd = 'pending' and (i ->> 'status' is distinct from 'pending' or i ->> 'due_on' is null))
       or ((i ->> 'status' = 'answered') <> (i ->> 'closed_at' is not null))
       or (i ? 'body' and jsonb_typeof(i -> 'body') not in ('string', 'null')) or (i ? 'answer' and jsonb_typeof(i -> 'answer') not in ('string', 'null'))
       or (i ->> 'answer' is not null and i ->> 'status' is distinct from 'answered')
-      or (kd = 'delay' and channel_clean(i ->> 'product', 80) is null)
+      or (kd in ('delay', 'pending') and channel_clean(i ->> 'product', 80) is null)
       or (kd = 'inquiry' and coalesce(channel_clean(i ->> 'category', 20), channel_clean(i ->> 'product', 80), channel_clean(i ->> 'title', 80)) is null);
     if n is not null then raise exception '%번째 항목의 형식이 맞지 않습니다.', n; end if;
 
@@ -170,7 +191,8 @@ begin
       -- 답변 완료 조회가 접수일 기준인지 답변일 기준인지 미확인이라, 둘 중 하나가 기간(앞뒤 하루 여유) 안이면 받습니다.
       or (kd = 'inquiry' and i ->> 'status' = 'answered' and ((i ->> 'opened_at')::timestamptz at time zone 'Asia/Seoul')::date not between a_from - 1 and a_to + 1
           and ((i ->> 'closed_at')::timestamptz at time zone 'Asia/Seoul')::date not between a_from - 1 and a_to + 1)
-      or (kd = 'delay' and (i ->> 'opened_at')::timestamptz < p_run - interval '90 days');
+      or (kd in ('delay', 'pending') and (i ->> 'opened_at')::timestamptz < p_run - interval '90 days')
+      or (kd = 'pending' and (i ->> 'due_on')::date not between ((i ->> 'opened_at')::timestamptz at time zone 'Asia/Seoul')::date and today + 60);
     if n is not null then raise exception '%번째 항목의 날짜가 받는 범위 밖입니다.', n; end if;
 
     select count(*) - count(distinct i ->> 'id') into n from jsonb_array_elements(s -> 'items') i;
@@ -221,10 +243,10 @@ begin
   if coalesce(p ->> 'run_at', '') !~ '^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$' then raise exception '형식 오류: run_at은 시간대가 붙은 시각이어야 합니다.'; end if;
   v_run := (p ->> 'run_at')::timestamptz;
   if v_run > now() + interval '5 minutes' or v_run < now() - interval '60 minutes' then raise exception '형식 오류: run_at이 지금과 너무 다릅니다. 한 시간 안에 읽은 결과만 받습니다.'; end if;
-  if jsonb_typeof(p -> 'sections') is distinct from 'array' or jsonb_array_length(p -> 'sections') not between 1 and 4 then raise exception '형식 오류: sections는 1개에서 4개여야 합니다.'; end if;
+  if jsonb_typeof(p -> 'sections') is distinct from 'array' or jsonb_array_length(p -> 'sections') not between 1 and 8 then raise exception '형식 오류: sections는 1개에서 8개여야 합니다.'; end if;
   select count(*) into n from jsonb_array_elements(p -> 'sections') x where jsonb_typeof(x) is distinct from 'object'
-    or x ->> 'channel' is null or x ->> 'channel' not in ('naverpay', 'talkcheckout') or x ->> 'kind' is null or x ->> 'kind' not in ('inquiry', 'delay');
-  if n > 0 then raise exception '형식 오류: channel은 naverpay 또는 talkcheckout, kind는 inquiry 또는 delay여야 합니다.'; end if;
+    or x ->> 'channel' is null or x ->> 'channel' not in ('naverpay', 'talkcheckout') or x ->> 'kind' is null or x ->> 'kind' not in ('inquiry', 'delay', 'pending', 'claims');
+  if n > 0 then raise exception '형식 오류: channel은 naverpay 또는 talkcheckout, kind는 inquiry, delay, pending, claims 중 하나여야 합니다.'; end if;
   select count(*) - count(distinct (x ->> 'channel') || ':' || (x ->> 'kind')) into n from jsonb_array_elements(p -> 'sections') x;
   if n > 0 then raise exception '형식 오류: 같은 채널과 종류가 두 번 들어 있습니다.'; end if;
 
@@ -242,14 +264,14 @@ drop function if exists channel_forget();
 drop function if exists channel_status();
 -- 화면에 보여 줄 채널별 상태. 한 번도 받은 적이 없으면 never, 성공했지만 90분이 지났으면 stale입니다.
 create or replace function channel_status()
-returns table (channel text, kind text, state text, count int, ran_at timestamptz, last_ok_at timestamptz, message text, range_from date, range_to date, answered_from date, answered_to date, verified boolean)
+returns table (channel text, kind text, state text, count int, ran_at timestamptz, last_ok_at timestamptz, message text, range_from date, range_to date, answered_from date, answered_to date, verified boolean, counts jsonb)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not is_member() then raise exception 'permission denied'; end if;
   return query select c.c, k.k,
     case when t.code is null then 'never' when t.code = 'ok' and t.ran_at < now() - interval '90 minutes' then 'stale' else t.code end,
-    t.count, t.ran_at, t.last_ok_at, t.message, t.range_from, t.range_to, t.answered_from, t.answered_to, t.verified
-  from (values ('naverpay'), ('talkcheckout')) c(c) cross join (values ('inquiry'), ('delay')) k(k)
+    t.count, t.ran_at, t.last_ok_at, t.message, t.range_from, t.range_to, t.answered_from, t.answered_to, t.verified, t.counts
+  from (values ('naverpay'), ('talkcheckout')) c(c) cross join (values ('inquiry'), ('delay'), ('pending'), ('claims')) k(k)
   left join channel_state t on t.channel = c.c and t.kind = k.k order by 1, 2 desc;
 end $$;
 

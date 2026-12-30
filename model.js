@@ -165,23 +165,29 @@
     return list.sort((a,b) => Date.parse(b.at) - Date.parse(a.at) || b.no - a.no);
   }
   // 네이버페이센터와 톡체크아웃에서 받아 온 문의와 발송지연. 채널을 추정하지 않고 받은 그대로 나누며, 받은 적 없는 칸은 0건이 아니라 미연결입니다.
-  const CH = { naverpay: ['네이버', '네이버페이센터'], talkcheckout: ['카카오', '톡체크아웃 관리자'] }, KINDS = ['inquiry', 'delay'];
+  const CH = { naverpay: ['네이버', '네이버페이센터'], talkcheckout: ['카카오', '톡체크아웃 관리자'] }, KINDS = ['inquiry', 'delay', 'pending', 'claims'];
   function feed(items, states, now) {
     const st = {};
-    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '', rf: null, rt: null, af: null, at2: null, ver: null };
-    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '', rf: s.range_from || null, rt: s.range_to || null, af: s.answered_from || null, at2: s.answered_to || null, ver: s.verified ?? null }); }
+    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '', rf: null, rt: null, af: null, at2: null, ver: null, counts: null };
+    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '', rf: s.range_from || null, rt: s.range_to || null, af: s.answered_from || null, at2: s.answered_to || null, ver: s.verified ?? null, counts: s.counts || null }); }
     const rows = (items || []).filter(i => st[i.channel + ':' + i.kind]?.okAt).map(i => ({ id: 'n' + i.channel[0] + i.kind[0] + String(i.ext_key).slice(0, 20), key: i.ext_key, here: i.present !== false, channel: i.channel, kind: i.kind, ch: CH[i.channel][0], to: CH[i.channel][1],
       cat: i.category || '', product: i.product || '', title: i.title || '', tail: i.tail || '', status: i.status, at: i.opened_at, due: i.due_on || null, closed: i.closed_at || null }))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     // 상태를 글로: n은 그 칸에서 지금 보여 주는 건수. 성공한 적이 없으면 건수를 말하지 않습니다.
     // 발송지연은 지연 필터가 실제로 걸렸는지 확인되기 전에는 0건이어도 0건이라고 하지 않습니다.
-    const cnt = (s, n) => s.kind === 'delay' && s.ver === false ? (n ? `${n}건, 필터 미검증` : '미확정, 필터 미검증') : `${n}건`;
+    // 취소·반품은 목록 없이 건수만 받습니다.
+    const cl = s => s.counts ? [['cancel', '취소'], ['return', '반품'], ['exchange', '교환']].filter(([k]) => s.counts[k] != null).map(([k, t]) => `${t} ${s.counts[k]}`).join(' · ') : '건수 없음';
+    const cnt = (s, n) => s.kind === 'claims' ? cl(s) : s.kind === 'delay' && s.ver === false ? (n ? `${n}건, 필터 미검증` : '미확정, 필터 미검증') : `${n}건`;
     const label = (s, n) => s.state === 'never' ? '미연결' : s.state === 'ok' ? cnt(s, n) : s.state === 'stale' ? `${cnt(s, n)} (${age(s.okAt, now)} 전 기준)`
-      : (s.state === 'reauth' ? '재인증 필요' : '수집 실패') + (s.okAt ? ` (${fmt(s.okAt)} 기준 ${n}건)` : '');
+      : (s.state === 'reauth' ? '재인증 필요' : '수집 실패') + (s.okAt ? ` (${fmt(s.okAt)} 기준 ${s.kind === 'claims' ? cl(s) : n + '건'})` : '');
     const bad = s => !['ok', 'never'].includes(s.state);
     const sure = s => s.state === 'ok' && !(s.kind === 'delay' && s.ver === false);
     const of = k => Object.values(st).filter(s => s.kind === k);
-    return { st, rows, label, bad, sure, of, CH };
+    // 미발송 주문의 발송기한: 관리자 화면에 적힌 날짜를 오늘(한국 날짜)과 비교만 합니다. 오늘이나 내일까지, 또는 이미 지난 것을 임박으로 봅니다.
+    const left = due => Math.round((Date.parse(due) - Date.parse(dayKey(now))) / DAY);
+    const soon = r => r.kind === 'pending' && !!r.due && left(r.due) <= 1;
+    const dueText = due => { const n = left(due); return n < 0 ? `기한 ${-n}일 지남` : n === 0 ? '오늘까지' : n === 1 ? '내일까지' : `${n}일 남음`; };
+    return { st, rows, label, bad, sure, of, CH, soon, dueText };
   }
   g.DashModel = { replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

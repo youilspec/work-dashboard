@@ -93,7 +93,7 @@ const fi = (channel: string, kind: string, n: number, x: Record<string, unknown>
 const fs = (channel: string, kind: string, state: string, x: Record<string, unknown> = {}) => ({ channel, kind, state, count: 0, ran_at: '2026-12-30T05:50:00Z', last_ok_at: state === 'ok' ? '2026-12-30T05:50:00Z' : null, message: '', ...x });
 Deno.test('받은 적 없는 채널은 0건이 아니라 미연결이다', () => {
   const f = M.feed([], [], now);
-  assertEquals(Object.values(f.st).map((s: any) => [s.channel, s.kind, s.state, s.count, f.label(s, 0)]), [['naverpay', 'inquiry', 'never', null, '미연결'], ['naverpay', 'delay', 'never', null, '미연결'], ['talkcheckout', 'inquiry', 'never', null, '미연결'], ['talkcheckout', 'delay', 'never', null, '미연결']]);
+  assertEquals(Object.values(f.st).map((s: any) => [s.channel, s.kind, s.state, s.count, f.label(s, 0)]), ['naverpay', 'talkcheckout'].flatMap(c => ['inquiry', 'delay', 'pending', 'claims'].map(k => [c, k, 'never', null, '미연결'])));
   assertEquals(f.rows, []);
 });
 Deno.test('연결된 채널의 0건과 미연결을 구분하고, 상태별 표현에 건수 기준 시각을 붙인다', () => {
@@ -127,4 +127,15 @@ Deno.test('마지막 수집 목록에 없는 글은 지우지 않고 따로 표�
   const f = M.feed([fi('naverpay', 'inquiry', 1), fi('naverpay', 'inquiry', 2, { present: false })], [fs('naverpay', 'inquiry', 'ok', { count: 1, answered_from: '2026-12-17', answered_to: '2026-12-30' })], now);
   assertEquals(f.rows.map((r: any) => r.here), [true, false]);
   assertEquals([f.st['naverpay:inquiry'].af, f.st['naverpay:inquiry'].at2], ['2026-12-17', '2026-12-30']);
+});
+
+Deno.test('미발송 주문은 발송기한이 오늘·내일이거나 지났을 때만 임박이고, 취소·반품은 건수만 글로 보여 준다', () => {
+  const d = (n: number) => M.dayKey(+now + n * 864e5);
+  const f = M.feed([fi('naverpay', 'pending', 1, { status: 'pending', due_on: d(-1) }), fi('naverpay', 'pending', 2, { status: 'pending', due_on: d(1) }), fi('naverpay', 'pending', 3, { status: 'pending', due_on: d(2) })],
+    [fs('naverpay', 'pending', 'ok', { count: 3 }), fs('naverpay', 'claims', 'ok', { count: 2, counts: { cancel: 0, return: 2 } }), fs('talkcheckout', 'claims', 'reauth', { counts: { cancel: 1, return: 0, exchange: 3 } })], now);
+  assertEquals(f.rows.map((r: any) => f.soon(r)), [true, true, false]);
+  assertEquals(f.rows.map((r: any) => f.dueText(r.due)), ['기한 1일 지남', '내일까지', '2일 남음']);
+  assertEquals(f.label(f.st['naverpay:claims'], 0), '취소 0 · 반품 2');
+  assertEquals(f.label(f.st['talkcheckout:claims'], 0).startsWith('재인증 필요'), true);
+  assertEquals(f.label(f.st['talkcheckout:pending'], 0), '미연결');
 });

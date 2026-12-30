@@ -39,10 +39,13 @@ window.DASH_SAMPLE = function (now) {
     fi('naverpay', 'inquiry', 5, { category: '상품', product: '루나 하프문백 브라운', title: '끈 길이 문의', opened_at: ago(0, .7) }),
     fi('naverpay', 'inquiry', 6, { category: '배송', product: '루나 하프문백 블랙', status: 'answered', opened_at: ago(2, 3), closed_at: ago(1, 20) }),
     fi('naverpay', 'delay', 7, { product: '노엘 숄더백 블랙', opened_at: ago(7, 1), due_on: ago(3).slice(0, 10) }),
-    fi('talkcheckout', 'delay', 8, { product: '노엘 숄더백 블랙', opened_at: ago(7, 4), due_on: ago(3).slice(0, 10) })],
+    fi('talkcheckout', 'delay', 8, { product: '노엘 숄더백 블랙', opened_at: ago(7, 4), due_on: ago(3).slice(0, 10) }),
+    fi('naverpay', 'pending', 9, { status: 'pending', product: '노엘 숄더백 와인', opened_at: ago(2, 3), due_on: ago(-1).slice(0, 10) }), fi('naverpay', 'pending', 10, { status: 'pending', product: '루나 하프문백 블랙', opened_at: ago(0, 6), due_on: ago(-3).slice(0, 10) })],
     texts: { [fi('naverpay', 'inquiry', 1).ext_key]: { body: '예시 문의 본문입니다. 주문한 지 일주일인데 언제 출발하나요?', answer: null }, [fi('naverpay', 'inquiry', 6).ext_key]: { body: '예시 문의 본문입니다.', answer: '예시 답변입니다. 오늘 출고 예정입니다.' } },
     states: [{ channel: 'naverpay', kind: 'inquiry', state: 'ok', count: 4, range_from: ago(13).slice(0, 10), range_to: ago(0).slice(0, 10), answered_from: ago(13).slice(0, 10), answered_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'naverpay', kind: 'delay', state: 'ok', count: 1, verified: false, ran_at: ago(0, .2), last_ok_at: ago(0, .2) },
-      { channel: 'talkcheckout', kind: 'inquiry', state: 'ok', count: 2, range_from: ago(14).slice(0, 10), range_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'talkcheckout', kind: 'delay', state: 'reauth', count: 1, ran_at: ago(0, .2), last_ok_at: ago(0, 5), message: '추가 인증 화면이 나와 읽지 못함' }] };
+      { channel: 'talkcheckout', kind: 'inquiry', state: 'ok', count: 2, range_from: ago(14).slice(0, 10), range_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'talkcheckout', kind: 'delay', state: 'reauth', count: 1, ran_at: ago(0, .2), last_ok_at: ago(0, 5), message: '추가 인증 화면이 나와 읽지 못함' },
+      { channel: 'naverpay', kind: 'pending', state: 'ok', count: 2, ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'naverpay', kind: 'claims', state: 'ok', count: 2, counts: { cancel: 0, return: 2, exchange: 0 }, ran_at: ago(0, .2), last_ok_at: ago(0, .2) },
+      { channel: 'talkcheckout', kind: 'claims', state: 'ok', count: 1, counts: { cancel: 1, return: 0 }, ran_at: ago(0, .2), last_ok_at: ago(0, .2) }] };
   const Msg = [{ id: 'm1', ch: '카카오톡', who: '물류 담당', sum: '내일은 오후 2시에 출고 마감. 급한 건은 오전에 전달', todo: '급한 주문 오전 전달', at: '14:05' },
     { id: 'm2', ch: '메일', who: '카드사 정산팀', sum: '이번 주 정산서 발송. 다음 주 월요일 입금 예정', todo: '', at: '11:20' },
     { id: 'm3', ch: '카카오톡', who: '촬영 스튜디오', sum: '다음 주 촬영 날짜를 골라 달라는 요청', todo: '날짜 회신', at: '10:48' },

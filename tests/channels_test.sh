@@ -49,13 +49,13 @@ t "로그인하지 않으면 넣지 못한다"            "$(as anon '{}' "selec
 t "등록되지 않은 계정은 넣지 못한다"          "$(as authenticated "$OUT" "select ingest_channels(tt.pay(jsonb_build_array(tt.sec('naverpay','inquiry','[]'))))")" "*permission denied*"
 t "등록되지 않은 계정은 상태를 못 본다"       "$(as authenticated "$OUT" "select * from channel_status()")" "*permission denied*"
 t "내부 함수는 로그인한 계정도 직접 못 부른다" "$(m "select channel_ingest_section('{}', now())")" "*permission denied*"
-t "받은 적이 없으면 네 칸 모두 never (0건이 아님)" "$(m "select string_agg(channel || '/' || kind || '=' || state || '/' || coalesce(count::text, '없음'), ' ') from channel_status()")" "naverpay/inquiry=never/없음 naverpay/delay=never/없음 talkcheckout/inquiry=never/없음 talkcheckout/delay=never/없음"
+t "받은 적이 없으면 네 칸 모두 never (0건이 아님)" "$(m "select string_agg(channel || '/' || kind || '=' || state || '/' || coalesce(count::text, '없음'), ' ') from channel_status() where kind in ('inquiry', 'delay')")" "naverpay/inquiry=never/없음 naverpay/delay=never/없음 talkcheckout/inquiry=never/없음 talkcheckout/delay=never/없음"
 
 echo "[정상 수신]"
 A="tt.pay(jsonb_build_array(tt.sec('naverpay','inquiry', jsonb_build_array(tt.q('NQ-0001', 5), tt.q('NQ-0002', 30, '{\"status\":\"answered\"}'::jsonb || jsonb_build_object('closed_at', tt.ts(2))))), tt.sec('naverpay','delay', jsonb_build_array(tt.d('2026122912345671', 60))), tt.sec('talkcheckout','inquiry','[]')), 0.2)"
 t "세 구역을 받아 통째로 바꾼다"              "$(ing "$A")" "naverpay/inquiry=replaced naverpay/delay=replaced talkcheckout/inquiry=replaced"
 t "저장된 목록"                               "$(m "select tt.snap()")" "nd5671:delayed,ni0001:waiting,ni0002:answered"
-t "상태: 받은 구역은 ok, 0건도 연결된 0건, 안 받은 구역은 never" "$(m "select string_agg(left(channel,1) || left(kind,1) || '=' || state || '/' || coalesce(count::text, '없음'), ' ') from channel_status()")" "ni=ok/2 nd=ok/1 ti=ok/0 td=never/없음"
+t "상태: 받은 구역은 ok, 0건도 연결된 0건, 안 받은 구역은 never" "$(m "select string_agg(left(channel,1) || left(kind,1) || '=' || state || '/' || coalesce(count::text, '없음'), ' ') from channel_status() where kind in ('inquiry', 'delay')")" "ni=ok/2 nd=ok/1 ti=ok/0 td=never/없음"
 t "원래 번호는 저장하지 않는다"               "$(m "select count(*) from channel_items where ext_key ~ '2026122912345671|NQ-' or ext_key !~ '^[0-9a-f]{64}$'")" "0"
 t "등록되지 않은 계정은 목록을 못 읽는다"     "$(as authenticated "$OUT" "select count(*) from channel_items")" "0"
 t "로그인하지 않으면 목록을 못 읽는다"        "$(as anon '{}' "select count(*) from channel_items")" "*permission denied*"
@@ -153,4 +153,21 @@ t "필터 확인 여부를 적지 않은 발송지연은 받지 않는다"  "$(S
 t "필터 미검증 0건은 받되 미검증으로 남는다 (0건 확정 아님)" "$(S delay "'[]'" 0 "'{\"filter_verified\":false}'") $(m "select state, count, verified from channel_status() where channel = 'naverpay' and kind = 'delay'")" "naverpay/delay=replaced ok|0|f"
 t "필터 확인된 0건은 확인됨으로 남는다"                "$(S delay "'[]'" 0) $(m "select state, count, verified from channel_status() where channel = 'naverpay' and kind = 'delay'")" "naverpay/delay=replaced ok|0|t"
 t "문의 구역에 filter_verified가 있으면 받지 않는다"   "$(S inquiry "'[]'" 0 "'{\"filter_verified\":true}'")" "naverpay/inquiry=rejected"
+echo "[미발송 주문의 발송기한, 취소·반품 건수]"
+PD() { echo "jsonb_build_object('id', '$1', 'product', '루나 하프문백 블랙', 'status', 'pending', 'opened_at', tt.ts($2), 'due_on', tt.day($3))"; }
+PS() { sleep 1.1; ing "tt.pay(jsonb_build_array(jsonb_build_object('channel', 'naverpay', 'kind', 'pending', 'status', 'ok', 'complete', true, 'total', jsonb_array_length($1), 'items', $1) ${2:-}), 0)"; }
+CS() { sleep 1.1; ing "tt.pay(jsonb_build_array(jsonb_build_object('channel', 'talkcheckout', 'kind', 'claims', 'status', '${2:-ok}', 'complete', true, 'counts', '$1'::jsonb) ${3:-}), 0)"; }
+t "받기 전에는 두 종류도 never (0건이 아님)"            "$(m "select string_agg(state, ',') from channel_status() where kind in ('pending', 'claims')")" "never,never,never,never"
+t "발송기한이 적힌 미발송 주문을 받는다"                "$(PS "jsonb_build_array($(PD FAKE-PO-0001 30 -1), $(PD FAKE-PO-0002 50 0))") $(m "select count(*) || '/' || min(due_on) from channel_items where kind = 'pending' and present")" "naverpay/pending=replaced 2/$(date -d '+9 hours' +%F)"
+t "발송기한이 없는 미발송 주문은 받지 않는다"            "$(PS "jsonb_build_array($(PD FAKE-PO-0003 30 0) - 'due_on')") $(m "select count(*) from channel_items where kind = 'pending' and present")" "naverpay/pending=rejected 2"
+t "발송기한이 결제일보다 앞이면 받지 않는다"             "$(PS "jsonb_build_array($(PD FAKE-PO-0004 30 5))")" "naverpay/pending=rejected"
+t "미발송 주문에도 이름 항목이 있으면 받지 않는다"       "$(PS "jsonb_build_array($(PD FAKE-PO-0005 30 0) || '{\"buyer\":\"가짜\"}')")" "naverpay/pending=rejected"
+t "미발송 주문 구역에 filter_verified는 넣지 않는다"     "$(PS "'[]'::jsonb" "|| '{\"filter_verified\":true}'")" "naverpay/pending=rejected"
+t "미발송 0건은 0건으로 받는다 (끝까지 읽은 경우)"       "$(PS "'[]'::jsonb") $(m "select state || '/' || count from channel_status() where channel = 'naverpay' and kind = 'pending'")" "naverpay/pending=replaced ok/0"
+t "취소·반품 건수를 받는다"                             "$(CS '{"cancel":1,"return":2,"exchange":0}') $(m "select state || '/' || count || '/' || (counts ->> 'return') from channel_status() where channel = 'talkcheckout' and kind = 'claims'")" "talkcheckout/claims=replaced ok/3/2"
+t "반품 건수가 빠지면 받지 않고 이전 건수를 둔다"        "$(CS '{"cancel":0}') $(m "select state || '/' || (counts ->> 'return') from channel_status() where channel = 'talkcheckout' and kind = 'claims'")" "talkcheckout/claims=rejected invalid/2"
+t "건수가 숫자가 아니면 받지 않는다"                    "$(CS '{"cancel":"0","return":0}')" "talkcheckout/claims=rejected"
+t "취소·반품 구역에 목록을 넣으면 받지 않는다"           "$(CS '{"cancel":0,"return":0}' ok "|| jsonb_build_object('items', '[]'::jsonb)")" "talkcheckout/claims=rejected"
+t "재인증이 필요하면 이전 건수를 두고 상태만 바뀐다"     "$(CS '{}' reauth) $(m "select state || '/' || (counts ->> 'return') from channel_status() where channel = 'talkcheckout' and kind = 'claims'")" "talkcheckout/claims=kept reauth/2"
+t "문의 구역에 counts를 넣으면 받지 않는다"             "$(S inquiry "'[]'" 0 "'{\"counts\":{\"cancel\":0,\"return\":0}}'")" "naverpay/inquiry=rejected"
 echo "$n개 확인"; [[ $ok == 1 ]] && echo "채널 수신 확인 모두 통과" || { echo "채널 수신 확인 실패"; exit 1; }
