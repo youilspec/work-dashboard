@@ -137,9 +137,11 @@ function windows(since: string, now: Date, span = SPAN): [string, string][] {
   }
   return out;
 }
-// 수집 범위: 게시판마다 매번 오늘(한국 날짜) 기준 최근 30일만 읽습니다. 그보다 오래된 답변 전 글은 대상이 아닙니다.
+// 수집 범위: 게시판마다 매번 "최근 30일"만 읽습니다. 그보다 오래된 답변 전 글은 대상이 아닙니다.
+// 최근 30일 = 한국 날짜로 오늘과 그 앞의 29일, 양 끝을 포함해 달력 날짜 30개입니다.
+// 시각이 아니라 한국 달력 날짜끼리 계산하므로 자정, 월말, 윤년에도 항상 30개입니다.
 const QNA_DAYS = 30;
-const qnaSince = (now: Date) => ymd(new Date(+now - QNA_DAYS * DAY));
+const qnaSince = (now: Date) => dkey(new Date(dnum(ymd(now)) - (QNA_DAYS - 1) * DAY));
 class Shifted extends Error {}
 // 한 구간을 끝까지 읽습니다. 읽는 도중 글이 답변되거나 새로 올라와 순서가 밀리면 글이 빠질 수 있어서, 아래 세 가지로 알아챕니다.
 //  1) 다음 페이지를 한 줄 겹쳐서 요청해, 앞 페이지의 마지막 글이 다음 페이지의 첫 글과 같은지 봅니다.
@@ -210,12 +212,16 @@ async function syncInquiries(s: Store, c: Cfg, q: QnaCfg, f: F = fetch, now = ne
   try {
     if (!c.scope.split(/[,\s]+/).includes('mall.read_community')) throw new Error('게시판 읽기 권한이 아직 없습니다.');
     if (!q.boards.length) throw new Error('Q&A 게시판 번호가 설정되지 않았습니다.');
-    const token = await accessToken(s, c, f, now), seen = new Map<string, InquiryRow>();
+    const token = await accessToken(s, c, f, now), seen = new Map<string, InquiryRow>(), today = ymd(now);
     for (const board of q.boards) for (const [from, to] of windows(q.since, now)) {
       for (const a of await articles(c, token, board, from, to, f, wait)) {
         // 응답에 게시판 번호가 있는데 요청한 것과 다르면 엉뚱한 글이 섞인 것이므로 멈춥니다.
         if (a?.board_no != null && Number(a.board_no) !== board) throw new Error(`게시판 ${board}를 요청했는데 다른 게시판의 글이 왔습니다.`);
-        const r = mapArticle(a, board, now); if (r) seen.set(`${board}:${r.article_no}`, r);
+        const r = mapArticle(a, board, now); if (!r) continue;
+        // 범위는 작성 시각의 한국 날짜로 판단합니다. 서버가 날짜를 다른 시간대로 해석해 하루 어긋난 글을 주더라도 정의한 범위 밖이면 넣지 않습니다.
+        const day = ymd(new Date(r.created_at)); if (day < q.since || day > today) continue;
+        // 같은 게시판의 같은 글 번호가 구간 경계에서 두 번 읽힌 경우에만 하나로 칩니다. 서로 다른 글을 합치지 않습니다.
+        seen.set(`${board}:${r.article_no}`, r);
       }
     }
     // 여기까지 왔으면 모든 게시판, 모든 구간, 모든 페이지를 읽은 것입니다.

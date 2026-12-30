@@ -266,14 +266,51 @@ Deno.test('알려진 한계: 이미 읽은 범위에서 한 건이 빠지고 한
   assert(b.s.inq.some((r: InquiryRow) => r.article_no === 7000) && !b.s.inq.some((r: InquiryRow) => r.article_no === 997));
 });
 
-Deno.test('수집 범위는 오늘 기준 최근 30일 한 구간이고, 그보다 오래된 답변 전 글은 읽지 않는다', async () => {
-  assertEquals([QNA_DAYS, qnaSince(now)], [30, '2026-11-30']);
-  assertEquals(qnaSince(new Date('2026-12-30T15:30:00Z')), '2026-12-01'); // 한국 시각으로는 12월 31일
-  assertEquals(windows(qnaSince(now), now), [['2026-11-30', '2026-12-30']]);
+const kstNoon = (d: string) => new Date(d + 'T03:00:00Z'); // 한국 시각 낮 12시
+const count = (from: string, to: string) => (+new Date(to) - +new Date(from)) / 864e5 + 1;
+Deno.test('최근 30일은 한국 날짜로 오늘과 이전 29일, 양 끝 포함 달력 날짜 30개다', () => {
+  assertEquals(QNA_DAYS, 30);
+  const cases: [string, string][] = [
+    ['2026-12-30', '2026-12-01'], ['2026-12-31', '2026-12-02'], ['2026-03-01', '2026-01-31'], ['2026-03-30', '2026-03-01'], ['2026-03-31', '2026-03-02'],
+    ['2027-01-01', '2026-12-03'], ['2027-01-29', '2026-12-31'], ['2027-01-30', '2027-01-01'],
+    ['2027-03-01', '2027-01-31'], ['2028-02-29', '2028-01-31'], ['2028-03-01', '2028-02-01'], ['2028-03-29', '2028-02-29'], ['2028-03-30', '2028-03-01'],
+  ];
+  for (const [today, since] of cases) {
+    const n = kstNoon(today);
+    assertEquals(qnaSince(n), since, today);
+    assertEquals(windows(qnaSince(n), n), [[since, today]]);
+    assertEquals(count(since, today), 30, today);
+  }
+});
+Deno.test('자정 경계: 한국 시각 자정이 지나는 순간 범위가 하루씩 옮겨 가고, 하루 중 어느 시각이든 같은 범위다', () => {
+  // 한국 12월 30일 00:00:00 ~ 23:59:59 (UTC로는 29일 15:00 ~ 30일 14:59:59)
+  for (const t of ['2026-12-29T15:00:00Z', '2026-12-29T15:00:01Z', '2026-12-30T03:00:00Z', '2026-12-30T14:59:59Z', '2026-12-30T14:59:59.999Z']) assertEquals([qnaSince(new Date(t)), windows(qnaSince(new Date(t)), new Date(t))], ['2026-12-01', [['2026-12-01', '2026-12-30']]], t);
+  assertEquals(qnaSince(new Date('2026-12-29T14:59:59.999Z')), '2026-11-30'); // 아직 한국 29일
+  assertEquals(qnaSince(new Date('2026-12-30T15:00:00Z')), '2026-12-02');     // 한국 31일 0시
+  // 해가 바뀌는 자정
+  assertEquals([qnaSince(new Date('2026-12-31T14:59:59Z')), qnaSince(new Date('2026-12-31T15:00:00Z'))], ['2026-12-02', '2026-12-03']);
+});
+Deno.test('수집은 그 30개 날짜 한 구간만 요청하고, 범위 밖의 글은 서버가 주더라도 넣지 않는다', async () => {
   const a = live(), calls: URL[] = [];
-  a.s.inq = [{ board_no: 6, article_no: 1, title: '예전에는 범위 안이던 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
-  const all = [art(1, '2026-11-29'), art(2, '2026-11-30'), art(3, '2026-12-30'), art(4, '2019-01-01')];
+  a.s.inq = [{ board_no: 6, article_no: 1, title: '어제까지는 범위 안이던 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+  const all = [art(1, '2026-11-30'), art(2, '2026-12-01'), art(3, '2026-12-30'), art(4, '2019-01-01')];
   assertEquals(await syncInquiries(a.store, qcfg, { boards: [6, 9], since: qnaSince(now) }, board(all, calls), now, nowait), 2);
   assertEquals(a.s.inq.map((r: InquiryRow) => r.article_no).sort(), [2, 3]);
-  assertEquals(calls.map((u) => [u.pathname.split('/').at(-2), u.searchParams.get('start_date'), u.searchParams.get('end_date')]), [['6', '2026-11-30', '2026-12-30'], ['9', '2026-11-30', '2026-12-30']]);
+  assertEquals(calls.map((u) => [u.pathname.split('/').at(-2), u.searchParams.get('start_date'), u.searchParams.get('end_date')]), [['6', '2026-12-01', '2026-12-30'], ['9', '2026-12-01', '2026-12-30']]);
+  // 서버가 날짜를 다른 시간대로 해석해 하루 앞뒤의 글을 함께 준 경우: 한국 날짜 기준으로 범위 안의 글만 남는다
+  const b = live(), edge = [art(10, '2026-11-30', { created_date: '2026-11-30T23:59:59+09:00' }), art(11, '2026-12-01', { created_date: '2026-12-01T00:00:00+09:00' }), art(12, '2026-12-30', { created_date: '2026-12-30T23:59:59+09:00' }), art(13, '2026-12-31', { created_date: '2026-12-31T00:00:00+09:00' }), art(14, '2026-12-01', { created_date: '2026-11-30T15:00:00Z' })];
+  assertEquals(await syncInquiries(b.store, qcfg, { boards: [6], since: qnaSince(now) }, (() => Promise.resolve(res({ articles: edge }))) as typeof fetch, now, nowait), 3);
+  assertEquals(b.s.inq.map((r: InquiryRow) => r.article_no).sort(), [11, 12, 14]);
+});
+Deno.test('미확인 사항 기록: 서버가 끝 날짜를 포함하지 않으면 오늘 쓴 글은 코드로 알아챌 수 없이 빠진다 (실제 API로 확인 필요)', async () => {
+  const all = [art(1, '2026-12-29'), art(2, '2026-12-30')];
+  // deno-lint-ignore no-explicit-any
+  const exclusive = ((u: string) => { const q = new URL(u).searchParams; return Promise.resolve(res({ articles: all.filter((x: any) => x.created_date.slice(0, 10) >= q.get('start_date')! && x.created_date.slice(0, 10) < q.get('end_date')!) })); }) as typeof fetch;
+  const a = live();
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: qnaSince(now) }, exclusive, now, nowait), 1);
+  assertEquals(a.s.inq.map((r: InquiryRow) => r.article_no), [1]); // 오늘(12.30) 쓴 2번 글이 빠진 채 성공으로 끝난다
+});
+Deno.test('글 번호가 같아도 게시판이 다르면 서로 다른 글로 두고, 제목이 같다고 합치지 않는다', async () => {
+  const a = live(), all = [art(1, '2026-12-10', { title: '같은 제목' }), art(2, '2026-12-10', { title: '같은 제목' }), art(1, '2026-12-11', { board_no: 9, title: '같은 제목' })];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6, 9], since: qnaSince(now) }, board(all), now, nowait), 3);
 });
