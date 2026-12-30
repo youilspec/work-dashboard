@@ -76,6 +76,31 @@
 
   // 글로벌TOPK 신청이 한국에 도착하는 때. 2026-10-31~12-30 유일기획 신청 79건의 신청→출고는 가운데 절반이 9~14일(중앙값 11일),
   // 중국 창고에 들어온 품목 185개의 입고→출고는 4~8일이었다. 출고 당일이나 다음 날 한국 창고 재고에 잡힌다. 주말은 다음 월요일로 민다.
+  // 통장 입금 중 주문과 자동으로 맞춰지지 않은 것(페이액션 실패 건)을 입금 전 주문과 견줍니다.
+  // 이름이 같은데 금액이 다르거나, 금액이 같은데 이름이 다른 주문만 돌려줍니다. 아직 입금하지 않은 주문은 넣지 않습니다.
+  const NOT_BUYER = /포인트|캐시백|정산\d*$|토스|toss|비바리퍼블리카|네이버페이|카카오페이|보다기획|유일기획|세종무역|결산이자/i;
+  function deposits(rows, D, now) {
+    const nk = s => String(s || '').replace(/\s+/g, '').toLowerCase(), won = v => Number(v).toLocaleString('ko-KR') + '원';
+    // 은행은 긴 이름을 잘라 보내므로 5자 이상이면 앞부분만 같아도 같은 이름으로 본다
+    const same = (a, b) => !!a && !!b && (a === b || Math.min(a.length, b.length) >= 5 && (a.startsWith(b) || b.startsWith(a)));
+    const L = (rows || []).filter(r => !NOT_BUYER.test(r.name)).map(r => ({ id: r.id, name: r.name, amount: +r.amount, at: r.paid_at, k: nk(r.name), t: Date.parse(r.paid_at) })).sort((a, b) => a.t - b.t);
+    const open = (D || []).filter(d => !/가상|icash/i.test(d.method)), after = (r, d) => r.t >= Date.parse(d.at) - 36e5;
+    const mine = open.map(d => L.filter(r => after(r, d) && [d.who, d.dep].some(n => same(nk(n), r.k)))), taken = new Set(mine.flat().map(r => r.id));
+    return open.map((d, i) => {
+      let hits = mine[i], why, kind = 'amount', sum = hits.reduce((s, r) => s + r.amount, 0);
+      if (hits.length) {
+        const df = d.amt == null ? null : sum - d.amt;
+        why = df == null ? '구매금액 확인 필요' : df ? `금액이 다름, ${won(Math.abs(df))} ${df < 0 ? '부족' : '초과'}` : hits.length > 1 ? `${hits.length}번에 나눠 입금, 합계는 맞음` : '이름과 금액은 맞지만 자동 확인 안 됨';
+        if (df === 0) kind = 'manual';
+      } else {
+        hits = L.filter(r => !taken.has(r.id) && d.amt != null && r.amount === d.amt && after(r, d));
+        if (!hits.length) return null;
+        kind = 'name'; sum = d.amt; why = '이름이 다름';
+      }
+      return { ...d, oid: d.id, id: `${d.id}~${hits.map(r => r.id).join('_')}`, got: sum, kind, why, by: [...new Set(hits.map(r => r.name))].join(', '), hits: hits.map(({ name, amount, at }) => ({ name, amount, at })), paid: hits[hits.length - 1].at };
+    }).filter(Boolean).sort((a, b) => new Date(b.paid) - new Date(a.paid));
+  }
+
   const GTK_APPLY = [9, 14], GTK_WH = [4, 8];
   const addDays = (k, n) => { k = dayKey(kstMidnight(k).getTime() + n * DAY + 36e5); while ([0, 6].includes(weekday(k))) k = dayKey(kstMidnight(k).getTime() + DAY + 36e5); return k; };
   function gtkEta(r) {
@@ -131,7 +156,7 @@
       const sure = gtkSure(r), y = yields[r.barcode], rate = sure || !y ? 1 : Math.min(1, y.q / y.o), [e1, e2] = gtkEta(r), step = gtkStep(r), late = e2 < today0;
       const code = r.barcode.slice(4);
       return { id: 'g' + r.it_code, it: r.it_code, gtk: true, p: P[code] ? code : keyOf([code, r.barcode], r.name, ''), q: sure ? gtkGood(r) : Math.round(gtkGood(r) * rate), ordered: r.ordered, bad: r.bad, sure, rate: sure || !y ? null : rate,
-        eta1: late ? null : e1 < today0 ? today0 : e1, eta: late ? null : e2, due: e2, late, step, lost: r.present === false, gr: r.gr_code, order: r.order_no, applied: r.applied_at, wh: r.wh_in_at, ship: r.shipped_on, got: r.received_at, by: r.received_by, note: '' };
+        eta1: late ? null : e1 < today0 ? today0 : e1, eta: late ? null : e2, due: e2, late, step, unpaid: r.status === '결제대기', paid: r.status === '결제완료', lost: r.present === false, gr: r.gr_code, order: r.order_no, applied: r.applied_at, wh: r.wh_in_at, ship: r.shipped_on, got: r.received_at, by: r.received_by, note: '' };
     };
     const GR = T.filter(r => r.received_at).map(gtk).sort((a, b) => new Date(b.got) - new Date(a.got));
     const G = T.filter(r => !r.received_at).map(gtk).concat((raw.incoming || []).map(r => ({ id: 'g' + r.id, rid: r.id, p: r.code && P[r.code] ? r.code : keyOf([r.code], r.name, ''), q: r.qty, eta: r.eta, step: r.step || 0, note: r.note || '' })))
@@ -246,5 +271,5 @@
         links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !['done', 'hold'].includes(st) };
     }).sort((a, b) => (a.st === 'hold') - (b.st === 'hold') || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0) || (b.st === 'doing') - (a.st === 'doing') || new Date(b.at) - new Date(a.at));
   }
-  g.DashModel = { todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  g.DashModel = { deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

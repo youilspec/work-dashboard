@@ -24,6 +24,7 @@ window.DASH_SAMPLE = function (now) {
   add(7, 6, '안*옥', 2, 1, '카카오', 'R34', { text: '반품처리중 - 환불전', why: '단순 변심' });
   let s = 7; const rnd = m => (s = (s * 16807) % 2147483647) % m;
   for (let d = 1; d < 30; d++) for (let i = 0, k = 2 + rnd(4); i < k; i++) add(d, 9 + rnd(12), '예*시', rnd(7), 1, ['카페24', '네이버', '네이버', '카카오'][rnd(4)], 'N40');
+  const deposits = [{ id: 'ex1', name: '문*라', amount: 33800, paid_at: ago(1, 6) }, { id: 'ex2', name: '박*수', amount: 42800, paid_at: ago(0, 3.5) }, { id: 'ex3', name: '법인포인트', amount: 42800, paid_at: ago(0, 1) }];
   const eta = d => new Date(t + d * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
   const incoming = [{ id: 1, code: '19127', name: '노엘 숄더백 블랙', qty: 40, eta: eta(3), step: 3, note: '인천 통관 중' },
     { id: 2, code: '19130', name: '루나 하프문백 레오파드', qty: 20, eta: eta(7), step: 2, note: '이우 창고 도착, 출고 신청 필요' },
@@ -52,5 +53,5 @@ window.DASH_SAMPLE = function (now) {
   const gk = (n, c, name, x) => ({ it_code: 'IT' + String(2600000000000 + n), gr_code: 'GR' + String(2600000000000 + n), barcode: 'BA3A' + c, name, returned: false, excluded: false, present: true, ...x });
   const gtk = [gk(1, '19126', '노엘 숄더백 다크브라운', { ordered: 60, qty: 60, status: '입고대기', tracking: '예시', applied_at: ago(4) }), gk(2, '19129', '루나 하프문백 브라운', { ordered: 50, qty: 44, bad: 6, status: '검수완료', wh_in_at: ago(3), applied_at: ago(9) }),
     gk(3, '19126', '노엘 숄더백 다크브라운', { ordered: 40, qty: 34, bad: 6, status: '출고완료', applied_at: ago(30), wh_in_at: ago(24), shipped_on: ago(19).slice(0, 10), received_at: ago(18), received_by: 'auto' })];
-  return { raw: { now, orders, stock, incoming, gtk }, gtkState: { ok: true, last_ok_at: ago(0, 1), count: 3 }, feed, todos };
+  return { deposits, raw: { now, orders, stock, incoming, gtk }, gtkState: { ok: true, last_ok_at: ago(0, 1), count: 3 }, feed, todos };
 };
