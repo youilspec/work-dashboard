@@ -51,3 +51,30 @@ Deno.test('재고 파일에서 열을 찾아 읽는다', () => {
   assertEquals(M.stockRows(rows, g.head, g.cols), [{ code: '19124', barcode: 'BA3A19124', name: '노엘 숄더백 와인', qty: 2 }, { code: '19127', barcode: 'BA3A19127', name: '노엘 숄더백 블랙', qty: 1204 }]);
   assertEquals(M.guessStock([['a', 'b']]), null);
 });
+
+const run = { connected: true, last_run: now.toISOString(), last_ok: false };
+Deno.test('인증 실패는 연결 플래그가 참이어도 로그인과 허용 IP 확인을 안내한다', () => {
+  for (const message of ['카페24가 인증을 거절했습니다. 설정에서 다시 연결해 주세요.', '카페24 연결이 만료되었습니다.',
+    '카페24 인증 실패 (400) invalid_grant', '카페24 로그인 실패', '카페24 조회 실패 (403) IP not allowed',
+    '카페24 조회 실패 (401)', '2차 인증 필요']) {
+    const a = M.syncAlert({ ...run, last_message: message + ' SENSITIVE' }, +now);
+    assertEquals(a.kind, 'login', message);
+    assertEquals(a.title.includes('로그인 실패'), true);
+    assertEquals(a.help.includes('허용 IP'), true);
+    assertEquals(JSON.stringify(a).includes('SENSITIVE'), false);
+  }
+});
+Deno.test('접근 거부와 권한, 서버 장애는 IP 변경이나 로그인 실패로 단정하지 않는다', () => {
+  for (const [last_message, kind] of [
+    ['카페24 조회 실패 (403) insufficient_scope', 'scope'], ['카페24 조회 실패 (403)', 'access'],
+    ['카페24 인증 실패 (500)', 'other'], ['카페24 인증 실패 (429)', 'other'], ['network failed', 'other'],
+    ['The+scope+added+by+Cafe24+Developers+is+invalid.', 'scope']
+  ]) assertEquals(M.syncAlert({ ...run, last_message }, +now).kind, kind);
+});
+Deno.test('정상 수집 후 경고를 해제하고 미연결 및 30분 이상 지연은 별도로 표시한다', () => {
+  const ok = { ...run, last_ok: true, last_message: '카페24 로그인 실패', last_orders: 0 };
+  assertEquals(M.syncAlert(ok, +now + 30 * 60000 - 1), null);
+  assertEquals(M.syncAlert(ok, +now + 30 * 60000).kind, 'late');
+  assertEquals(M.syncAlert({ ...ok, connected: false }, +now).kind, 'offline');
+  assertEquals(M.syncAlert({ connected: true, last_ok: null, last_run: null }, +now), null);
+});
