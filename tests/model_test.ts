@@ -190,3 +190,15 @@ Deno.test('할 일은 보류를 맨 뒤로, 마감일이 같으면 진행중을 
     { id: 'doing', body: 'ㄷ', status: 'doing', created_at: at }, { id: 'odd', body: 'ㄹ', status: '이상한 값', due_set: true, due_on: '2026-12-30', created_at: at }, { id: 'done', body: 'ㅁ', status: 'doing', done_at: at, due_set: true, due_on: '2026-12-01', created_at: at }], now);
   assertEquals(l.map((x: any) => [x.id, x.st, x.hot]), [['done', 'done', false], ['odd', 'wait', true], ['doing', 'doing', false], ['wait', 'wait', false], ['hold', 'hold', false]]);
 });
+Deno.test('입금확인은 이름이나 금액이 어긋난 입금만 사유와 함께 보인다', () => {
+  const d = (id: string, who: string, amt: number | null, x = {}) => ({ id, who, dep: who, amt, got: 0, method: '무통장입금', at: '2026-12-29T00:00:00Z', names: [], ...x });
+  const r = (id: string, name: string, amount: number, paid_at = '2026-12-29T03:00:00Z') => ({ id, name, amount, paid_at });
+  const run = (rows: unknown[], D: unknown[]) => M.deposits(rows, D, now).map((x: any) => [x.oid, x.kind, x.why]);
+  assertEquals(run([], [d('A', '김가나', 37000)]), []);                                                        // 아직 입금 전이면 나오지 않는다
+  assertEquals(run([r('1', '김가나', 35000)], [d('A', '김가나', 37000)]), [['A', 'amount', '금액이 다름, 2,000원 부족']]);
+  assertEquals(run([r('1', '박다라', 37000)], [d('A', '김가나', 37000), d('B', '이마바', 50000)]), [['A', 'name', '이름이 다름']]);
+  assertEquals(run([r('1', '김가나', 19900), r('2', '김가나', 3000)], [d('A', '김가나', 22900)]), [['A', 'manual', '2번에 나눠 입금, 합계는 맞음']]);
+  assertEquals(run([r('1', '이마바', 37000)], [d('A', '김가나', 37000), d('B', '김사아', 50000, { dep: '이마바' })]), [['B', 'amount', '금액이 다름, 13,000원 부족']]);  // 이름이 맞는 주문이 우선
+  assertEquals(run([r('1', '법인포인트', 37000), r('2', '김가나', 35000, '2026-12-20T00:00:00Z'), r('3', '박다라', 12000)], [d('A', '김가나', 37000)]), []);   // 고객 입금 아님, 주문 전 입금, 관련 없는 입금
+  assertEquals(run([r('1', '김가나', 35000)], [d('A', '김가나', 37000, { method: '가상계좌' })]), []);
+});
