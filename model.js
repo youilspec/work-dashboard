@@ -225,5 +225,20 @@
     const dueText = due => { const n = left(due); return n < 0 ? `기한 ${-n}일 지남` : n === 0 ? '오늘까지' : n === 1 ? '내일까지' : `${n}일 남음`; };
     return { st, rows, label, bad, sure, of, CH, soon, dueText };
   }
-  g.DashModel = { gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  // 슬랙 '해야 할 일'. 첫 줄을 제목으로 쓰고, 문구 끝의 "(~1/3)"은 기한으로 읽습니다. 기한이 가까운 순, 기한이 없으면 최근에 적은 순입니다.
+  function todos(rows, now) {
+    const today = dayKey(now);
+    return (rows || []).map(r => {
+      const body = String(r.body || '').replace(/\s*\((메일 )?링크\)/g, '').replace(/[ \t]+/g, ' ').trim(), day = dayKey(r.created_at);
+      const f = body.match(/\(~\s*(\d{1,2})\/(\d{1,2})[^)]*\)/); let due = null;
+      if (f && +f[1] >= 1 && +f[1] <= 12 && +f[2] >= 1 && +f[2] <= 31) {
+        const mk = y => `${y}-${f[1].padStart(2, '0')}-${f[2].padStart(2, '0')}`, y = +day.slice(0, 4);
+        due = Date.parse(mk(y)) < Date.parse(day) - 90 * DAY ? mk(y + 1) : mk(y);
+      }
+      const first = body.split('\n').map(x => x.trim()).find(Boolean) || '내용 없음';
+      return { id: r.id, title: (f ? first.replace(f[0], '') : first).replace(/\s+/g, ' ').trim() || first, body, due, at: r.created_at, done: r.done_at || null, by: r.done_by || null, wait: r.want || null,
+        links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !r.done_at };
+    }).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : new Date(b.at) - new Date(a.at));
+  }
+  g.DashModel = { todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

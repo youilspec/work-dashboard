@@ -15,7 +15,7 @@
 | 이지어드민 재고 | 설정 화면에서 재고 엑셀을 올리거나 표를 붙여 넣기 |
 | 중국 구매 (GlobalTopK) | 평일 13시·19시 재고 동기화 뒤 신청내역을 읽어 반영. GTK 밖의 물량은 직접 추가 |
 | 네이버페이센터·톡체크아웃 문의, 발송지연 | 초안. 관리자 화면에서 읽은 결과를 받는 자리만 준비, 운영 미적용 (`docs/channel-feed.md`) |
-| 업무 카카오톡·메일 요약 | 아직 연결하지 않음 |
+| 할일 (슬랙 해야 할 일) | 수집 루틴이 30분마다 읽어 반영. 대시보드에서 완료한 것은 다음 수집 때 슬랙에도 반영 |
 
 카페24에서 네이버페이, 카카오로 들어온 주문은 카페24 주문 목록에 함께 잡히므로 채널 표시와 함께 보입니다.
 
@@ -26,7 +26,7 @@
 ### 1. Supabase 프로젝트
 
 1. supabase.com에서 프로젝트를 만듭니다 (지역은 Seoul).
-2. SQL Editor에 `supabase/migrations/0001_init.sql` 내용을 붙여 넣고 실행합니다. 이어서 `0005_amount_due.sql`을 실행하고, 중국 구매 자동 수집을 쓰면 `0004_gtk.sql`도 실행합니다.
+2. SQL Editor에 `supabase/migrations/0001_init.sql` 내용을 붙여 넣고 실행합니다. 이어서 `0005_amount_due.sql`을 실행하고, 중국 구매 자동 수집을 쓰면 `0004_gtk.sql`, 슬랙 할일을 쓰면 `0006_todos.sql`도 실행합니다.
 3. Authentication > Users에서 본인 계정을 만들고, Authentication 설정에서 새 가입(sign up)을 끕니다.
 4. SQL Editor에서 볼 수 있는 사람을 등록합니다: `insert into app_users values ('본인 이메일');`
 
