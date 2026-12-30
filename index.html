@@ -183,7 +183,7 @@ nav time{order:1;flex:1 0 calc(100% - 140px);text-align:right;margin:0}nav a{ord
 main.now{height:calc(100dvh/var(--z,1) - var(--nav,87px));min-height:1080px;display:flex;flex-direction:column;padding-block:16px 14px}
 .now .sample{display:none}
 .now .strip{gap:28px}.now .strip .chart{height:44px}
-.now .grid{flex:1;min-height:0;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1.25fr) minmax(0,.85fr) minmax(0,1.1fr)}
+.now .grid{flex:1;min-height:0;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:fit-content(38%) minmax(0,.7fr) minmax(0,1.3fr)}
 .now .grid .pan:nth-child(n){grid-column:auto;padding:14px 18px 10px;border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
 .now .grid .pan:nth-child(2){padding-left:0;border-left:0}.now .grid .pan:nth-child(3){padding-right:0}
 .now .grid .pan:nth-child(1),.now .grid .pan:nth-child(4){grid-column:1/-1;padding-inline:0;border-left:0}
@@ -217,9 +217,9 @@ dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1))}}
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="model.js?v=home-1"></script>
-<script src="sample.js?v=home-1"></script>
+<script src="model.js?v=home-2"></script>
+<script src="sample.js?v=home-2"></script>
 <script>if(window.DASH_CONFIG&&DASH_CONFIG.supabaseUrl)document.write('<script src="vendor/supabase.js"><\/script>')</script>
-<script src="app.js?v=home-1"></script>
+<script src="app.js?v=home-2"></script>
 </body>
 </html>
