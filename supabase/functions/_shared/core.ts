@@ -1,7 +1,7 @@
 // 카페24와 주고받는 부분. 네트워크와 저장소를 밖에서 넣어 주므로 테스트할 수 있습니다.
 export interface Cfg { mallId: string; clientId: string; clientSecret: string; redirectUri: string; scope: string }
 export interface Token { access_token: string; refresh_token: string; expires_at: string; refresh_expires_at: string }
-export interface OrderRow { order_id: string; order_date: string; payment_date: string | null; paid: boolean; canceled: boolean; payment_amount: number; buyer_name: string; depositor: string; pay_method: string; place_id: string; place_name: string; synced_at: string }
+export interface OrderRow { order_id: string; order_date: string; payment_date: string | null; paid: boolean; canceled: boolean; payment_amount: number; amount_due: number | null; buyer_name: string; depositor: string; pay_method: string; place_id: string; place_name: string; synced_at: string }
 export interface ItemRow { item_code: string; order_id: string; product_code: string; sku: string; product_name: string; option_value: string; quantity: number; price: number; status: string; status_text: string; carrier: string; tracking_no: string; claim_reason: string }
 export interface Store {
   getToken(): Promise<Token | null>;
@@ -81,6 +81,8 @@ export function mapOrder(o: any, now: Date): { order: OrderRow; items: ItemRow[]
     order_id: String(o.order_id), order_date: kst(o.order_date) ?? now.toISOString(), payment_date: kst(o.payment_date),
     paid: o.paid === 'T' || o.paid === true, canceled: o.canceled === 'T' || o.canceled === true,
     payment_amount: Number(o.payment_amount ?? o.actual_order_amount?.payment_amount ?? 0) || 0,
+    // 결제예정금액(상품 + 배송비 - 할인). 결제되면 0이 됩니다. 값이 없으면 지어내지 않고 비워 둡니다.
+    amount_due: o.actual_order_amount?.total_amount_due == null || !Number.isFinite(Number(o.actual_order_amount.total_amount_due)) ? null : Number(o.actual_order_amount.total_amount_due),
     buyer_name: str(o.buyer?.name ?? o.billing_name), depositor: str(o.billing_name),
     pay_method: str(o.payment_method_name ?? o.payment_method), place_id: str(o.order_place_id || o.market_id), place_name: str(o.order_place_name),
     synced_at: now.toISOString(),
