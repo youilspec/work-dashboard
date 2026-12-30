@@ -1,10 +1,12 @@
-import { accessToken, authorizeUrl, fetchOrders, kst, mapOrder, Reauth, type Store, sync, type Token } from '../supabase/functions/_shared/core.ts';
+import { accessToken, authorizeUrl, fetchOrders, type InquiryRow, kst, mapArticle, mapOrder, Reauth, type Store, sync, syncInquiries, type Token, windows } from '../supabase/functions/_shared/core.ts';
 import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
 
 const cfg = { mallId: 'shop', clientId: 'cid', clientSecret: 'sec', redirectUri: 'https://x.supabase.co/functions/v1/cafe24-auth', scope: 'mall.read_order' };
 const now = new Date('2026-12-30T06:00:00Z');
 // deno-lint-ignore no-explicit-any
-const mem = (t: Token | null) => { const s: any = { t, orders: [], items: [], logs: [] }; const store: Store = { getToken: () => Promise.resolve(s.t), saveToken: (n) => { s.t = n; return Promise.resolve(); }, upsert: (o, i) => { s.orders.push(...o); s.items.push(...i); return Promise.resolve(); }, log: (ok, m, n) => { s.logs.push([ok, m, n]); return Promise.resolve(); } }; return { s, store }; };
+const mem = (t: Token | null) => { const s: any = { t, orders: [], items: [], logs: [], inq: [], qstate: null, replaced: null }; const store: Store = { getToken: () => Promise.resolve(s.t), saveToken: (n) => { s.t = n; return Promise.resolve(); }, upsert: (o, i) => { s.orders.push(...o); s.items.push(...i); return Promise.resolve(); }, log: (ok, m, n) => { s.logs.push([ok, m, n]); return Promise.resolve(); },
+  replaceInquiries: (rows, boards, at) => { s.inq = s.inq.filter((r: InquiryRow) => !boards.includes(r.board_no) || rows.some((n) => n.board_no === r.board_no && n.article_no === r.article_no)).filter((r: InquiryRow) => !rows.some((n) => n.board_no === r.board_no && n.article_no === r.article_no)).concat(rows); s.replaced = at; return Promise.resolve(); },
+  inquiryState: (ok, m, n) => { s.qstate = [ok, m, n]; return Promise.resolve(); } }; return { s, store }; };
 const res = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const order = (n: number) => ({ order_id: `20261230-${String(n).padStart(7, '0')}`, order_date: '2026-12-30T14:22:00+09:00', payment_date: '2026-12-30T14:23:00+09:00', paid: 'T', canceled: 'F', payment_amount: '42800.00', billing_name: '홍길동', payment_method_name: ['카드'], order_place_id: 'NCHECKOUT', order_place_name: '네이버페이',
   items: [{ order_item_code: `20261230-${String(n).padStart(7, '0')}-01`, product_code: 'P0000BA', custom_variant_code: '19124', product_name: '노엘 숄더백', option_value: '색상=와인', quantity: 1, product_price: '42800.00', option_price: '0.00', order_status: 'N10', status_text: '상품준비중' }] });
@@ -66,4 +68,87 @@ Deno.test('수집 전체: 저장하고 기록을 남기며, 실패도 기록한�
   await assertRejects(() => sync(b.store, cfg, (() => Promise.resolve(res({ error: { message: 'boom' } }, 500))) as typeof fetch, now), Error, 'boom');
   assert(b.s.logs[0][0] === false && b.s.orders.length === 0);
   await assertRejects(() => sync(b.store, cfg, (() => Promise.resolve(res({}, 401))) as typeof fetch, now), Reauth);
+});
+
+// ---- 미답변 Q&A
+const qcfg = { ...cfg, scope: 'mall.read_order,mall.read_community' };
+const live = () => mem({ access_token: 'a1', refresh_token: 'r1', expires_at: '2026-12-30T07:00:00Z', refresh_expires_at: '2027-01-10T00:00:00Z' });
+const art = (n: number, date: string, x: Record<string, unknown> = {}) => ({ article_no: n, board_no: 6, title: `문의 ${n}`, created_date: `${date}T10:00:00+09:00`, product_no: 25, secret: 'F', notice: 'F', deleted: 'F', reply_depth: 0, reply_status: 'N',
+  content: '본문 내용', writer: '홍길동', writer_email: 'hong@example.com', member_id: 'hong1', client_ip: '1.2.3.4', order_id: '20261230-0000001', nick_name: '길동', ...x });
+// 가짜 카페24 게시판: 날짜 범위와 offset, limit을 실제처럼 적용합니다.
+// deno-lint-ignore no-explicit-any
+const board = (all: any[], calls: URL[] = [], fail?: (u: URL) => Response | undefined) => ((u: string) => {
+  const url = new URL(u); calls.push(url); const bad = fail?.(url); if (bad) return Promise.resolve(bad);
+  const q = url.searchParams, from = q.get('start_date')!, to = q.get('end_date')!, off = +q.get('offset')!, lim = +q.get('limit')!;
+  const hit = all.filter((a) => a.created_date.slice(0, 10) >= from && a.created_date.slice(0, 10) <= to && String(a.board_no) === url.pathname.split('/').at(-2));
+  return Promise.resolve(res({ articles: hit.slice(off, off + lim) }));
+}) as typeof fetch;
+const nowait = () => Promise.resolve();
+
+Deno.test('전체 기간을 1년 이하 구간으로 빈틈없이, 겹치지 않게 나눈다', () => {
+  const w = windows('2023-01-01', now);
+  assertEquals(w[0][0], '2023-01-01'); assertEquals(w.at(-1)![1], '2026-12-30');
+  for (let i = 0; i < w.length; i++) {
+    const days = (+new Date(w[i][1]) - +new Date(w[i][0])) / 864e5 + 1;
+    assert(days >= 1 && days <= 360);
+    if (i) assertEquals(+new Date(w[i][0]) - +new Date(w[i - 1][1]), 864e5);
+  }
+  assertEquals(windows('2026-12-30', now), [['2026-12-30', '2026-12-30']]);
+  assertEquals(windows('2027-01-05', now), []);
+});
+Deno.test('글 한 건: 제목과 최소 정보만 남기고 개인정보는 버린다', () => {
+  const r = mapArticle(art(7, '2026-12-01', { title: '가'.repeat(200), secret: 'T' }), 6, now)!;
+  assertEquals(Object.keys(r).sort(), ['article_no', 'board_no', 'created_at', 'product_no', 'secret', 'synced_at', 'title']);
+  assertEquals([r.title.length, r.secret, r.product_no, r.created_at], [80, true, 25, '2026-12-01T01:00:00.000Z']);
+  assert(!/홍길동|hong|1\.2\.3\.4|본문|20261230-0000001|길동/.test(JSON.stringify(r)));
+  assertEquals([mapArticle(art(1, '2026-12-01', { notice: 'T' }), 6, now), mapArticle(art(1, '2026-12-01', { reply_depth: 1 }), 6, now), mapArticle(art(1, '2026-12-01', { deleted: 'T' }), 6, now), mapArticle(art(1, '2026-12-01', { reply_status: 'C' }), 6, now), mapArticle({ title: 'x' }, 6, now)], [null, null, null, null, null]);
+  assertEquals(mapArticle({ article_no: '9', created_date: '2026-12-01 10:00:00' }, 6, now)!.article_no, 9);
+});
+Deno.test('오래된 글까지 모든 구간과 페이지를 읽고, 답변된 글은 목록에서 빠진다', async () => {
+  const all = [art(1, '2019-03-02'), art(2, '2022-07-15'), ...Array.from({ length: 230 }, (_, i) => art(100 + i, '2026-12-10')), art(900, '2026-12-30'), art(901, '2026-12-29', { notice: 'T' })];
+  const a = live(), calls: URL[] = [];
+  a.s.inq = [{ board_no: 6, article_no: 5, title: '이미 답변된 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2018-01-01' }, board(all, calls), now, nowait), 233);
+  assertEquals(a.s.inq.length, 233); assert(!a.s.inq.some((r: InquiryRow) => r.article_no === 5 || r.article_no === 901));
+  assert(a.s.inq.some((r: InquiryRow) => r.article_no === 1) && a.s.inq.some((r: InquiryRow) => r.article_no === 329));
+  assertEquals(a.s.qstate, [true, '', 233]);
+  assert(calls.every((u) => u.searchParams.get('reply_status') === 'N' && u.searchParams.get('limit') === '100' && u.pathname.endsWith('/admin/boards/6/articles')));
+  assert(calls.every((u) => (+new Date(u.searchParams.get('end_date')!) - +new Date(u.searchParams.get('start_date')!)) / 864e5 < 365));
+  assertEquals(calls.filter((u) => u.searchParams.get('end_date') === '2026-12-30').map((u) => u.searchParams.get('offset')), ['0', '100', '200']);
+  assert(!/홍길동|hong@|본문/.test(JSON.stringify(a.s.inq)));
+});
+Deno.test('한 구간에 글이 아주 많으면 자르지 않고 구간을 나눠 끝까지 읽는다', async () => {
+  const all = Array.from({ length: 9000 }, (_, i) => art(i + 1, `2026-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`));
+  const a = live();
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, board(all), now, nowait), 9000);
+  assertEquals(new Set(a.s.inq.map((r: InquiryRow) => r.article_no)).size, 9000);
+});
+Deno.test('중간에 실패하거나 권한이 없으면 기존 목록을 지우지 않고 미연결로 남긴다', async () => {
+  const old = [{ board_no: 6, article_no: 5, title: '기존 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+  const all = Array.from({ length: 150 }, (_, i) => art(i + 1, '2026-12-10'));
+  // 두 번째 페이지에서 서버 오류
+  const a = live(); a.s.inq = [...old];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, board(all, [], (u) => u.searchParams.get('offset') === '100' ? res({ error: { message: 'boom' } }, 500) : undefined), now, nowait), null);
+  assertEquals(a.s.inq, old); assertEquals(a.s.replaced, null); assertEquals(a.s.qstate[0], false); assert(a.s.qstate[1].includes('boom'));
+  // 토큰에 게시판 권한이 없어 카페24가 거절
+  const b = live(); b.s.inq = [...old];
+  assertEquals(await syncInquiries(b.store, qcfg, { boards: [6], since: '2026-01-01' }, (() => Promise.resolve(res({ error: { message: 'insufficient_scope' } }, 403))) as typeof fetch, now, nowait), null);
+  assertEquals(b.s.inq, old); assert(b.s.qstate[1].includes('403'));
+  // 설정에 권한이나 게시판 번호가 없으면 카페24를 부르지 않는다
+  const c = live(); c.s.inq = [...old]; const never = (() => { throw new Error('호출하면 안 됨'); }) as typeof fetch;
+  assertEquals(await syncInquiries(c.store, cfg, { boards: [6], since: '2026-01-01' }, never, now, nowait), null);
+  assertEquals(c.s.qstate, [false, '게시판 읽기 권한이 아직 없습니다.', 0]);
+  assertEquals(await syncInquiries(c.store, qcfg, { boards: [], since: '2026-01-01' }, never, now, nowait), null);
+  assertEquals(c.s.inq, old);
+  // 응답 모양이 다르면 빈 목록으로 오해하지 않는다
+  const d = live(); d.s.inq = [...old];
+  assertEquals(await syncInquiries(d.store, qcfg, { boards: [6], since: '2026-12-01' }, (() => Promise.resolve(res({ something: [] }))) as typeof fetch, now, nowait), null);
+  assertEquals(d.s.inq, old);
+});
+Deno.test('미답변 글이 하나도 없으면 목록을 비우고, 여러 게시판을 함께 읽는다', async () => {
+  const a = live(); a.s.inq = [{ board_no: 6, article_no: 5, title: 'x', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, board([]), now, nowait), 0);
+  assertEquals(a.s.inq, []);
+  const b = live();
+  assertEquals(await syncInquiries(b.store, qcfg, { boards: [6, 9], since: '2026-01-01' }, board([art(1, '2026-12-01'), art(1, '2026-12-02', { board_no: 9 })]), now, nowait), 2);
 });

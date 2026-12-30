@@ -73,3 +73,21 @@ supabase functions deploy cafe24-auth cafe24-sync
 deno test --allow-read tests/          # 수집 로직과 화면 계산
 tests/sql_test.sh -h <호스트> -U postgres <빈 데이터베이스>   # 접근 권한 (로컬 PostgreSQL)
 ```
+
+## 카페24 미답변 Q&A (초안, 아직 적용 전)
+
+카페24 게시판 글 중 답변하지 않은 글(`reply_status=N`)을 고객문의 칸에 "카페24 Q&A"로 보여 줍니다.
+
+- 전체 기간을 360일 이하 구간으로 나눠 100건씩 끝까지 읽습니다. 한 구간에 글이 너무 많으면 구간을 더 나눕니다.
+- 모든 구간을 끝까지 읽었을 때만 목록을 바꿉니다. 중간에 실패하면 기존 목록을 그대로 두고 "연결되지 않았습니다"와 마지막 성공 시각을 보여 줍니다. 주문 수집에는 영향이 없습니다.
+- 저장하는 것: 게시판 번호, 글 번호, 제목(80자), 작성 시각, 상품 번호, 비밀글 여부. 본문, 이메일, 회원 아이디, IP, 주문번호, 작성자 이름은 저장하지 않습니다.
+
+적용할 때 필요한 것 (순서대로):
+
+1. SQL Editor에서 `supabase/migrations/0002_inquiries.sql` 실행
+2. 카페24 앱에 "게시판 읽기"(mall.read_community) 권한 추가
+3. Secrets에 `CAFE24_SCOPE` = `mall.read_order,mall.read_community`, `CAFE24_QNA_BOARDS` = Q&A 게시판 번호(여러 개면 쉼표), 필요하면 `CAFE24_QNA_SINCE` = 가장 오래된 날짜(기본 2010-01-01)
+4. `cafe24-sync` 함수를 `dist/cafe24-sync.ts`로 다시 올리기
+5. 대시보드 설정에서 "다시 연결"로 동의
+
+게시판 API의 파라미터와 응답 필드 이름은 실제 응답으로 아직 확인하지 못했습니다.

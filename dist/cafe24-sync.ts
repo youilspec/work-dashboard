@@ -10,7 +10,13 @@ interface Store {
   saveToken(t: Token): Promise<void>;
   upsert(orders: OrderRow[], items: ItemRow[]): Promise<void>;
   log(ok: boolean, message: string, orders: number): Promise<void>;
+  // 끝까지 성공한 수집 결과로 미답변 글 목록을 바꿉니다: rows를 넣고, 같은 게시판에서 이번에 오지 않은 글은 지웁니다.
+  replaceInquiries(rows: InquiryRow[], boards: number[], runAt: string): Promise<void>;
+  inquiryState(ok: boolean, message: string, count: number, at: string): Promise<void>;
 }
+// 저장하는 것은 이것뿐입니다. 본문, 이메일, 회원 아이디, IP, 주문번호, 작성자 이름은 받아도 버립니다.
+interface InquiryRow { board_no: number; article_no: number; title: string; created_at: string; product_no: number | null; secret: boolean; synced_at: string }
+interface QnaCfg { boards: number[]; since: string }
 type F = typeof fetch;
 class Reauth extends Error {}
 
@@ -61,7 +67,7 @@ async function get(url: string, token: string, f: F, wait: (ms: number) => Promi
     if (r.status === 429 && i < 4) { await wait(1500 * (i + 1)); continue; }
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) throw new Reauth('카페24가 인증을 거절했습니다. 설정에서 다시 연결해 주세요.');
-    if (!r.ok) throw new Error(`카페24 주문 조회 실패 (${r.status}) ${j.error?.message || ''}`.trim());
+    if (!r.ok) throw new Error(`카페24 조회 실패 (${r.status}) ${j.error?.message || ''}`.trim());
     return j;
   }
 }
@@ -111,12 +117,79 @@ async function sync(s: Store, c: Cfg, f: F = fetch, now = new Date(), days = 45,
   }
 }
 
+// ---- 미답변 Q&A (게시판 글). 주문 수집과 따로 돌고, 실패해도 주문 수집에는 영향을 주지 않습니다.
+const DAY = 864e5, PAGE = 100, MAX_OFFSET = 8000, SPAN = 360;
+// 날짜 검색은 한 번에 1년까지라서 전체 기간을 360일 이하 구간으로 나눕니다. 구간은 서로 겹치지 않고 빈 날도 없습니다.
+function windows(since: string, now: Date, span = SPAN): [string, string][] {
+  const out: [string, string][] = [], end = ymd(now);
+  let a = new Date(since + 'T00:00:00Z');
+  if (isNaN(+a)) throw new Error('CAFE24_QNA_SINCE 날짜 형식이 잘못되었습니다 (예: 2015-01-01).');
+  const key = (d: Date) => d.toISOString().slice(0, 10);
+  while (key(a) <= end) {
+    const b = new Date(+a + (span - 1) * DAY), to = key(b) > end ? end : key(b);
+    out.push([key(a), to]); a = new Date(+b + DAY);
+  }
+  return out;
+}
+// deno-lint-ignore no-explicit-any
+async function articles(c: Cfg, token: string, board: number, from: string, to: string, f: F, wait: (ms: number) => Promise<void>): Promise<any[]> {
+  const out = [];
+  for (let offset = 0; ; offset += PAGE) {
+    if (offset > MAX_OFFSET) {
+      // 한 구간에 글이 너무 많으면 잘라 버리지 않고 구간을 반으로 나눠 다시 읽습니다.
+      if (from === to) throw new Error(`${from} 하루의 글이 너무 많아 끝까지 읽지 못했습니다.`);
+      const a = +new Date(from + 'T00:00:00Z'), b = +new Date(to + 'T00:00:00Z'), mid = new Date(a + Math.floor((b - a) / DAY / 2) * DAY);
+      const k = (d: Date) => d.toISOString().slice(0, 10);
+      return [...await articles(c, token, board, from, k(mid), f, wait), ...await articles(c, token, board, k(new Date(+mid + DAY)), to, f, wait)];
+    }
+    const q = new URLSearchParams({ reply_status: 'N', start_date: from, end_date: to, limit: String(PAGE), offset: String(offset) });
+    const j = await get(`${base(c)}/admin/boards/${board}/articles?${q}`, token, f, wait);
+    if (!Array.isArray(j.articles)) throw new Error('카페24 게시판 응답 형식이 예상과 다릅니다.');
+    out.push(...j.articles);
+    if (j.articles.length < PAGE) return out;
+  }
+}
+const yes = (v: unknown) => v === 'T' || v === true;
+// deno-lint-ignore no-explicit-any
+function mapArticle(a: any, board: number, now: Date): InquiryRow | null {
+  const no = Number(a?.article_no);
+  if (!Number.isFinite(no)) return null;
+  // 공지, 답글, 지워진 글, 이미 답변된 글은 뺍니다. 필드가 없으면 빼지 않습니다.
+  if (yes(a.notice) || yes(a.deleted) || Number(a.reply_depth) > 0 || (a.reply_status != null && a.reply_status !== 'N')) return null;
+  const pn = Number(a.product_no);
+  return { board_no: board, article_no: no, title: str(a.title).trim().slice(0, 80), created_at: kst(a.created_date) ?? now.toISOString(),
+    product_no: Number.isFinite(pn) && pn > 0 ? pn : null, secret: yes(a.secret), synced_at: now.toISOString() };
+}
+// 돌려주는 값: 미답변 글 수. 연결되지 않았거나 중간에 실패하면 null이고, 그때는 기존 목록을 건드리지 않습니다.
+async function syncInquiries(s: Store, c: Cfg, q: QnaCfg, f: F = fetch, now = new Date(), wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<number | null> {
+  const at = now.toISOString();
+  try {
+    if (!c.scope.split(/[,\s]+/).includes('mall.read_community')) throw new Error('게시판 읽기 권한이 아직 없습니다.');
+    if (!q.boards.length) throw new Error('Q&A 게시판 번호가 설정되지 않았습니다.');
+    const token = await accessToken(s, c, f, now), seen = new Map<string, InquiryRow>();
+    for (const board of q.boards) for (const [from, to] of windows(q.since, now)) {
+      for (const a of await articles(c, token, board, from, to, f, wait)) { const r = mapArticle(a, board, now); if (r) seen.set(`${board}:${r.article_no}`, r); }
+    }
+    // 여기까지 왔으면 모든 게시판, 모든 구간, 모든 페이지를 읽은 것입니다.
+    await s.replaceInquiries([...seen.values()], q.boards, at);
+    await s.inquiryState(true, '', seen.size, at);
+    return seen.size;
+  } catch (e) {
+    await s.inquiryState(false, (e as Error).message, 0, at).catch(() => {});
+    return null;
+  }
+}
+
 
 const need = (k: string) => { const v = Deno.env.get(k); if (!v) throw new Error(`${k} 값이 설정되지 않았습니다.`); return v; };
 const admin = () => createClient(need('SUPABASE_URL'), need('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 const cfg = (): Cfg => ({
   mallId: need('CAFE24_MALL_ID'), clientId: need('CAFE24_CLIENT_ID'), clientSecret: need('CAFE24_CLIENT_SECRET'),
   redirectUri: `${need('SUPABASE_URL')}/functions/v1/cafe24-auth`, scope: Deno.env.get('CAFE24_SCOPE') || 'mall.read_order',
+});
+const qna = (): QnaCfg => ({
+  boards: (Deno.env.get('CAFE24_QNA_BOARDS') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
+  since: Deno.env.get('CAFE24_QNA_SINCE') || '2010-01-01',
 });
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -139,6 +212,15 @@ const store = (db: SupabaseClient): Store => ({
     for (let i = 0; i < orders.length; i += 500) ok(await db.from('orders').upsert(orders.slice(i, i + 500)));
     for (let i = 0; i < items.length; i += 500) ok(await db.from('order_items').upsert(items.slice(i, i + 500)));
   },
+  async replaceInquiries(rows: InquiryRow[], boards: number[], runAt: string) {
+    for (let i = 0; i < rows.length; i += 500) ok(await db.from('inquiries').upsert(rows.slice(i, i + 500)));
+    ok(await db.from('inquiries').delete().in('board_no', boards).lt('synced_at', runAt));
+    ok(await db.from('inquiries').delete().not('board_no', 'in', `(${boards.join(',')})`));
+  },
+  async inquiryState(good: boolean, message: string, count: number, at: string) {
+    // 실패했을 때는 마지막 성공 시각과 건수를 그대로 둡니다.
+    ok(await db.from('inquiry_state').upsert(good ? { id: 1, ok: true, message: '', count, ran_at: at, last_ok_at: at } : { id: 1, ok: false, message: message.slice(0, 300), ran_at: at }));
+  },
   async log(good: boolean, message: string, n: number) { await db.from('sync_log').insert({ ok: good, message: message.slice(0, 500), orders: n }); },
 });
 
@@ -152,7 +234,9 @@ Deno.serve(async (req) => {
     const secret = Deno.env.get('CRON_SECRET');
     const cron = !!secret && req.headers.get('x-cron-secret') === secret;
     if (!cron && !(await member(db, req))) return json({ error: '권한이 없습니다.' }, 401);
-    return json({ orders: await sync(store(db), cfg()) });
+    const st = store(db), orders = await sync(st, cfg());
+    // 주문 수집이 끝난 뒤에 따로 돕니다. 실패하면 null이고 주문 결과는 그대로 돌려줍니다.
+    return json({ orders, inquiries: await syncInquiries(st, cfg(), qna()) });
   } catch (e) {
     return json({ error: (e as Error).message }, e instanceof Reauth ? 409 : 500);
   }

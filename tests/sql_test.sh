@@ -18,6 +18,8 @@ alter default privileges in schema public grant execute on functions to anon, au
 SQL
 Q "${P[@]}" -f supabase/migrations/0001_init.sql
 Q "${P[@]}" -f supabase/migrations/0001_init.sql   # 두 번 실행해도 괜찮아야 합니다
+Q "${P[@]}" -f supabase/migrations/0002_inquiries.sql
+Q "${P[@]}" -f supabase/migrations/0002_inquiries.sql
 Q "${P[@]}" <<'SQL'
 insert into app_users values ('Owner@Example.com');
 insert into orders (order_id, order_date, paid, payment_amount, buyer_name) values ('o1', now(), true, 42800, '홍길동');
@@ -25,6 +27,8 @@ insert into order_items (item_code, order_id, quantity) values ('o1-01', 'o1', 1
 insert into stock (code, name, qty) values ('old', '옛 재고', 1);
 insert into cafe24_token values (1, 'a', 'r', now() + interval '1 hour', now() + interval '14 days');
 insert into sync_log (ok, message, orders) values (true, '', 1);
+insert into inquiries (board_no, article_no, title, created_at) values (6, 1, '문의', now());
+insert into inquiry_state values (1, true, '', 1, now(), now());
 SQL
 as() { echo "set role $1; set request.jwt.claims = '$2'; $3" | psql "${P[@]}" -qAt 2>&1 || true; }
 MEM='{"email":"owner@example.com"}'; OUT='{"email":"stranger@example.com"}'
@@ -42,4 +46,9 @@ t "다른 계정은 재고를 못 바꾼다"            "$(as authenticated "$OU
 t "로그인하지 않으면 재고 함수를 못 부른다" "$(as anon '{}' "select replace_stock('[]')")" "*permission denied*"
 t "연결 상태는 토큰 없이 요약만 준다"       "$(as authenticated "$MEM" "select connected, last_ok, last_orders, stock_at is not null from dashboard_status()")" "t|t|1|t"
 t "다른 계정은 연결 상태를 못 본다"         "$(as authenticated "$OUT" "select * from dashboard_status()")" "*permission denied*"
+t "허용된 계정은 미답변 문의를 읽는다"        "$(as authenticated "$MEM" "select count(*) from inquiries")" "1"
+t "다른 계정은 미답변 문의를 못 읽는다"      "$(as authenticated "$OUT" "select count(*) from inquiries")" "0"
+t "허용된 계정도 문의를 넣거나 지우지 못한다" "$(as authenticated "$MEM" "delete from inquiries returning 1")" ""
+t "문의 연결 상태를 요약으로 본다"            "$(as authenticated "$MEM" "select connected, message from inquiry_status()")" "t|"
+t "다른 계정은 문의 연결 상태를 못 본다"      "$(as authenticated "$OUT" "select * from inquiry_status()")" "*permission denied*"
 [[ $ok == 1 ]] && echo "SQL 확인 모두 통과" || { echo "SQL 확인 실패"; exit 1; }
