@@ -166,8 +166,8 @@ Deno.test('GTK 도착 예상은 주말을 넘기고, 예상일이 지나면 도�
   assertEquals(m.G.map((g: any) => [g.late, g.lost, g.eta]), [[false, true, '2027-01-12'], [true, false, null]]);
 });
 
-// ---- 할일(슬랙)
-Deno.test('할일은 첫 줄을 제목으로, (~1/3)을 기한으로 읽고 해를 넘겨도 맞춘다', () => {
+// ---- 할 일(슬랙)
+Deno.test('할 일은 첫 줄을 제목으로, (~1/3)을 기한으로 읽고 해를 넘겨도 맞춘다', () => {
   const l = M.todos([
     { id: 'Sa01', body: '날짜 회신', created_at: '2026-12-29T03:00:00Z' },
     { id: 'Sa02', body: '세금계산서 2건(A-1) 승인 (~1/3) (메일 링크)', links: [{ text: '메일 링크', url: 'https://mail.google.com/x' }, { text: '나쁜 링크', url: 'javascript:alert(1)' }], created_at: '2026-12-29T04:00:00Z' },
@@ -177,4 +177,16 @@ Deno.test('할일은 첫 줄을 제목으로, (~1/3)을 기한으로 읽고 해�
   assertEquals(l.map((x: any) => [x.id, x.title, x.due, x.hot]), [['Sa05', '지난 일', '2026-12-01', false], ['Sa04', '급여 확정', '2026-12-30', true], ['Sa02', '세금계산서 2건(A-1) 승인', '2027-01-03', false], ['Sa03', '송금 필요', null, false], ['Sa01', '날짜 회신', null, false]]);
   assertEquals(l[2].links.map((x: any) => x.url), ['https://mail.google.com/x']);
   assertEquals([l[0].by, l[0].wait], ['dash', 'done']);
+});
+Deno.test('할 일은 대시보드에서 정한 마감일이 먼저이고 지운 마감일은 문구로 되살리지 않는다', () => {
+  const at = '2026-12-29T03:00:00Z', l = M.todos([
+    { id: 'a', body: '문구 기한 (~1/3)', created_at: at }, { id: 'b', body: '직접 정함 (~1/3)', due_set: true, due_on: '2027-01-02', slack_due: '2027-01-09', created_at: at },
+    { id: 'c', body: '지움 (~1/3)', due_set: true, due_on: null, slack_due: '2027-01-09', created_at: at }, { id: 'd', body: '슬랙 날짜', slack_due: '2027-01-04', created_at: at }], now);
+  assertEquals(l.map((x: any) => [x.id, x.due]), [['b', '2027-01-02'], ['a', '2027-01-03'], ['d', '2027-01-04'], ['c', null]]);
+});
+Deno.test('할 일은 보류를 맨 뒤로, 마감일이 같으면 진행중을 먼저 둔다', () => {
+  const at = '2026-12-29T03:00:00Z', l = M.todos([
+    { id: 'hold', body: 'ㄱ', status: 'hold', due_set: true, due_on: '2026-12-01', created_at: at }, { id: 'wait', body: 'ㄴ', status: 'wait', created_at: '2026-12-30T01:00:00Z' },
+    { id: 'doing', body: 'ㄷ', status: 'doing', created_at: at }, { id: 'odd', body: 'ㄹ', status: '이상한 값', due_set: true, due_on: '2026-12-30', created_at: at }, { id: 'done', body: 'ㅁ', status: 'doing', done_at: at, due_set: true, due_on: '2026-12-01', created_at: at }], now);
+  assertEquals(l.map((x: any) => [x.id, x.st, x.hot]), [['done', 'done', false], ['odd', 'wait', true], ['doing', 'doing', false], ['wait', 'wait', false], ['hold', 'hold', false]]);
 });
