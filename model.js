@@ -148,5 +148,21 @@
     }
     return out;
   }
-  g.DashModel = { build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  const replyLabels = { N: '미답변', P: '처리중', C: '답변 완료' };
+  function inquiries(rows, now) {
+    const first = dayKey(+now - 29 * DAY), last = dayKey(now);
+    const ids = new Set(), list = [];
+    for (const r of rows) {
+      const id = 'q' + r.board_no + '-' + r.article_no;
+      if (ids.has(id) || !Object.hasOwn(replyLabels, r.reply_status) || !Number.isFinite(Date.parse(r.created_at))) throw Error('문의 상태 확인 필요');
+      ids.add(id);
+      const date = dayKey(r.created_at);
+      if (date < first || date > last) continue;
+      list.push({ id, status: r.reply_status, label: replyLabels[r.reply_status], no: r.article_no,
+        secret: r.secret, product: r.product_no, txt: '문의 #' + r.article_no, at: r.created_at,
+        age: age(r.created_at, now), hot: r.reply_status === 'N' && now - new Date(r.created_at) > DAY });
+    }
+    return list.sort((a,b) => Date.parse(b.at) - Date.parse(a.at) || b.no - a.no);
+  }
+  g.DashModel = { replyLabels, inquiries, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

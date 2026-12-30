@@ -78,3 +78,12 @@ Deno.test('정상 수집 후 경고를 해제하고 미연결 및 30분 이상 �
   assertEquals(M.syncAlert({ ...ok, connected: false }, +now).kind, 'offline');
   assertEquals(M.syncAlert({ connected: true, last_ok: null, last_run: null }, +now), null);
 });
+
+Deno.test('최근 30일 문의를 제목 없이 표시하고 답변 완료와 처리중은 미답변 수에서 뺀다', () => {
+  const dates = ['2026-11-30T14:59:59Z','2026-11-30T15:00:00Z','2026-12-29T05:00:00Z','2026-12-30T01:00:00Z','2026-12-30T15:00:00Z'];
+  const rows = dates.map((created_at,i) => ({ board_no:6, article_no:i, title:'SENSITIVE', created_at, reply_status:['N','N','P','C','N'][i] }));
+  const list = M.inquiries(rows,now);
+  assertEquals(list.map((q: {label:string})=>q.label),['답변 완료','처리중','미답변']);
+  assertEquals(list.filter((q:{status:string})=>q.status==='N').length,1);
+  assertEquals(JSON.stringify(list).includes('SENSITIVE'),false);
+});

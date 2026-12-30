@@ -5,7 +5,7 @@ let cover = 30;             // 확보해 둘 재고 기간 (1달)
 const $ = s => document.querySelector(s);
 const e = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
-let sb = null, user = null, m = null, Q = [], Msg = [], info = {}, pend = null, find = '';
+let sb = null, user = null, m = null, Q = [], Msg = [], info = {}, qi = {}, pend = null, find = '';
 const done = new Set();
 const F = { orders: '전체', claims: '전체', ask: '전체', msg: '전체', stock: '전체', sales: 14 };
 const V = { today: '오늘', sales: '매출', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소·반품', stock: '재고', china: '중국 구매', msg: '메시지', setup: '설정' };
@@ -16,6 +16,27 @@ const nm = p => m.P[p].name;
 const num = v => v == null ? '<span class="sub">-</span>' : v;
 const etaT = d => d ? `${+d.slice(5, 7)}.${+d.slice(8)} (${'일월화수목금토'[new Date(d + 'T00:00:00Z').getUTCDay()]})` : '미정';
 const soon = '아직 연결하지 않았습니다.';
+const QSRC = '카페24 Q&A', QDAYS = 30;
+const qOpen = () => LIVE ? Q.filter(q => q.status === 'N').reverse() : live(Q, q => q.id);
+const qNote = () => !LIVE || qi.connected ? '' : qi.last_ok_at
+  ? `최신 문의를 확인할 수 없습니다. 마지막 수집 ${M.fmt(qi.last_ok_at)} 기준입니다.`
+  : '카페24 상품 Q&A 수집 상태를 확인할 수 없습니다.';
+const qSub = q => q.kind ? `${q.kind}문의${q.who ? ', ' + q.who : ''}` : [q.product && '상품 #' + q.product, M.fmt(q.at)].filter(Boolean).join(' · ');
+function qPage() {
+  const range = M.dayKey(+m.now - (QDAYS-1)*864e5) + ' ~ ' + M.dayKey(m.now);
+  const title = top_('고객문의', '카페24 상품 Q&A · 최근 30일 · ' + range + ' (한국 시간)',
+    qi.connected && qi.last_ok_at ? '<span class="sub">마지막 수집 ' + M.fmt(qi.last_ok_at) + '</span>' : '');
+  const note = qNote() ? '<p class="note">' + e(qNote()) + '</p>' : '';
+  if (!qi.connected && !Q.length) return title + note;
+  const filters = [['전체', Q.length], ...Object.values(M.replyLabels).map(label => [label, Q.filter(q => q.label === label).length])];
+  const items = Q.filter(q => F.ask === '전체' || F.ask === q.label);
+  const empty = !Q.length ? '최근 30일 동안 등록된 상품 문의가 없습니다.' : '이 상태에 해당하는 문의가 없습니다.';
+  return title + note + '<div class="head q-tabs">' + tabs('ask', filters) + '</div>' +
+    table(['답변 상태','문의 번호','상품 번호','작성 시각','공개 여부'], items.map(q => [
+      `<span class="q-status q-${q.status}">${q.label}</span>`, open_(q.id, '#' + q.no),
+      q.product ? '#' + e(q.product) : '–', M.fmt(q.at), q.secret ? '비공개' : '공개'
+    ]), empty) + '<p class="note">카페24 상품 Q&A에 등록된 원글만 표시합니다. 다른 채널은 따로 집계하지 않습니다. 제목과 본문은 카페24 관리자에서 확인해 주세요.</p>';
+}
 
 // 최신 실행 시각은 실패한 시각일 수도 있다. 성공 기록을 모르면 주문에 실제로 저장된 시각만 표시한다.
 let lastSuccess = null, savedAt = null, connectError = '';
@@ -31,7 +52,7 @@ function orderAlert() {
 }
 function showSyncAlert() {
   const box = $('#sync-alert');
-  const notices = LIVE ? [orderAlert()].filter(Boolean) : [];
+  const notices = LIVE ? [orderAlert(), inquiryAlert()].filter(Boolean) : [];
   if (LIVE && connectError && !notices.length) notices.push({ title: connectError, help: '설정에서 연결 상태를 확인해 주세요.' });
   const html = notices.map(x => '<strong>' + e(x.title) + '</strong><p>' + e(x.help) + '</p>' +
     (x.time ? '<small>' + e(x.time) + '</small>' : '')).join('');
@@ -39,6 +60,23 @@ function showSyncAlert() {
   if (text.innerHTML !== html) text.innerHTML = html;
   box.hidden = !notices.length;
   $('#sync-settings').hidden = cur() === 'setup';
+}
+function inquiryAlert() {
+  if (qi.connected || !qi.message) return null;
+  const issue = M.cafe24Issue(qi.message);
+  if (!['login', 'access', 'scope'].includes(issue) || (issue === 'login' && M.syncAlert(info)?.kind === 'login')) return null;
+  const time = [qi.ran_at && '수집 실패 ' + M.fmt(qi.ran_at), qi.last_ok_at && '마지막 성공 ' + M.fmt(qi.last_ok_at)].filter(Boolean).join('  ·  ');
+  if (issue === 'scope') return {
+    title: '카페24 게시판 읽기 권한이 없어 상품 Q&A를 수집하지 못했습니다.',
+    help: '현재 문의 건수는 확인할 수 없습니다. 카페24 앱의 게시판 읽기 권한과 연결 동의를 확인해 주세요.',
+    time
+  };
+  const login = issue === 'login';
+  return {
+    title: login ? '카페24 로그인 실패로 상품 Q&A를 수집하지 못했습니다.' : '카페24 상품 Q&A 접근 권한을 확인해 주세요.',
+    help: login ? '카페24에 직접 로그인하고 허용 IP와 2차 인증을 확인해 주세요.' : '게시판 읽기 권한과 허용 IP를 확인해 주세요.',
+    time
+  };
 }
 
 // ---- 데이터 불러오기
@@ -55,7 +93,16 @@ async function load() {
   info = (Array.isArray(st) ? st[0] : st) || {};
   if (info.last_ok && info.last_run) lastSuccess = info.last_run;
   savedAt = orders.reduce((at, o) => Math.max(at, Date.parse(o.synced_at) || 0), 0);
-  m = M.build({ now: new Date(), orders, stock, incoming }); Q = []; Msg = [];
+  m = M.build({ now: new Date(), orders, stock, incoming }); Msg = [];
+  // 카페24 상품 Q&A. 표나 권한이 아직 없으면 주문 화면은 그대로 두고 이 칸만 미연결로 둡니다.
+  try {
+    const [rows, qs] = await Promise.all([all(() => sb.from('inquiries').select('board_no, article_no, reply_status, created_at, product_no, secret, synced_at').order('created_at').order('board_no').order('article_no')), one(sb.rpc('inquiry_status'))]);
+    qi = (Array.isArray(qs) ? qs[0] : qs) || {};
+    if (rows.length !== (qi.total ?? 0) || rows.some(r => Date.parse(r.synced_at) !== Date.parse(qi.last_ok_at))) {
+      throw Error('문의 목록과 수집 시각이 일치하지 않습니다.');
+    }
+    Q = M.inquiries(rows, m.now).map(q => ({ ...q, ch: QSRC }));
+  } catch (err) { Q = []; qi = { connected: false, message: '' }; }
 }
 async function mark(id, on) {
   on ? done.add(id) : done.delete(id);
@@ -81,7 +128,7 @@ const msgRow = x => `<button class="msg" data-open="${x.id}"><span class="sub">$
 const prods = () => Object.keys(m.P).sort((a, b) => (m.left(a) ?? 1e9) - (m.left(b) ?? 1e9));
 const lateRows = () => live(m.O.filter(o => o.late), o => 'o' + o.id);
 const depRows = () => live(m.D, d => 'd' + d.id), claimRows = () => live(m.C, c => 'c' + c.id);
-const badge = { deposit: () => depRows().length, ask: () => live(Q, q => q.id).length, orders: () => lateRows().length, claims: () => claimRows().filter(c => c.act).length,
+const badge = { deposit: () => depRows().length, ask: () => qNote() ? 0 : qOpen().length, orders: () => lateRows().length, claims: () => claimRows().filter(c => c.act).length,
   stock: () => prods().filter(p => m.urgent(p, cover, LEAD)).length, msg: () => live(Msg, x => x.id).length };
 badge.today = () => ['deposit', 'ask', 'orders', 'claims', 'stock'].reduce((s, k) => s + badge[k](), 0);
 
@@ -89,14 +136,14 @@ const S = {
 today() {
   const pan = (k, t, n, body, hot, x = '', none = '남은 일이 없습니다.') => `<section class="pan" aria-label="${t}"><h2><a href="#${k}">${t}</a>${x}<span${hot ? ' class="hot"' : ''}>${n}</span></h2><div class="list">${body || `<p class="none">${none}</p>`}</div></section>`;
   const it = (id, t, sub, r, hot, ok, ch) => `<div class="it"><button class="open" data-open="${e(id)}" title="${e(t)}"><span class="l1"><strong>${tag(ch)}${e(t)}</strong><span class="${hot ? 'hot' : 'sub'}">${e(r)}</span></span><small>${e(sub)}</small></button>${ok ? okBtn(id, t) : ''}</div>`;
-  const d = depRows(), q = live(Q, x => x.id), l = lateRows(), c = claimRows(), ms = live(Msg, x => x.id), ps = prods(), low = badge.stock();
+  const d = depRows(), q = qOpen(), l = lateRows(), c = claimRows(), ms = live(Msg, x => x.id), ps = prods(), low = badge.stock();
   const td = m.days[29], lw = m.days[22];
   const stat = k => m.O.filter(o => o.g === k).length;
   return `<h1 class="vh">오늘</h1><div class="strip"><div><p class="sub">오늘 매출, 결제 ${m.paidToday}건</p><p class="big">${won(td.t)}<i>원</i></p><p class="sub">${lw.t ? `지난주 ${lw.w}요일 하루의 ${Math.round(td.t / lw.t * 100)}%` : '지난주 같은 요일 매출 없음'}</p></div>${chart(14)}
 <div class="stat">${['입금전', '배송준비', '배송중', '배송완료'].map(k => `<button data-to="orders" data-v="${k}"><strong>${stat(k)}</strong><small>${k}</small></button>`).join('')}</div></div>
 <div class="grid">
 ${pan('deposit', '입금확인', d.length, d.map(x => it('d' + x.id, `${x.who} ${won(x.amt)}원`, x.dep && x.dep !== x.who ? `입금자명 ${x.dep}` : x.names.map(nm).join(', '), M.age(x.at, m.now), 0, 1)).join(''))}
-${pan('ask', '고객문의', LIVE ? '' : q.length, q.map(x => it(x.id, x.txt, `${x.kind}문의, ${x.who}`, x.age, x.hot, 1, x.ch)).join(''), 0, '', LIVE ? soon : undefined)}
+${pan('ask', '고객문의', qNote() ? '' : q.length, (qNote() && q.length ? `<p class="none">${e(qNote())}</p>` : '') + q.map(x => it(x.id, x.txt, qSub(x), x.age, x.hot, !LIVE, x.ch)).join(''), 0, LIVE ? `<small class="scope">최근 30일 · 미답변</small>` : '', qNote() || (LIVE ? `최근 ${QDAYS}일 미답변 문의가 없습니다.` : '답변할 문의가 없습니다.'))}
 ${pan('orders', '발송지연', l.length, l.map(o => it('o' + o.id, `${o.who} · ${nm(o.p)}`, `재고 ${m.P[o.p].stock ?? '미연결'}${m.inc(o.p) ? ', 입고 ' + etaT(m.inc(o.p).eta) : ''}`, o.late + '영업일', 1, 1, o.ch)).join(''), l.length)}
 ${pan('claims', '취소·반품', c.length, c.map(x => it('c' + x.id, `${x.who} · ${nm(x.p)}`, [x.st, x.reason].filter(Boolean).join(', '), x.next, 0, x.act, x.ch)).join(''))}
 ${pan('stock', '재고', low ? `지금 주문 ${low}` : '주문할 상품 없음', ps.length ? `<div class="st sub"><span>상품</span><span>현재<br>재고</span><span>현재<br>주문</span><span>남은<br>재고</span><span>7일<br>판매</span><span>추가<br>주문</span></div>` + ps.map(p => `<button class="st" data-open="p${e(p)}"><strong>${e(nm(p))}</strong><span>${num(m.P[p].stock)}</span><span>${m.need(p)}</span><span class="${m.left(p) < 0 ? 'hot' : ''}">${num(m.left(p))}</span><span>${m.P[p].week}</span><span>${moreT(p)}</span></button>`).join('') : '', low, coverSel(1), '설정에서 재고 파일을 올려 주세요.')}
@@ -114,9 +161,13 @@ sales() {
 <section><div class="head"><h2>일별</h2></div>${table(['날짜', ...m.chans.map(x => '#' + x), '#합계'], [...a].reverse().map(d => [`<strong>${d.l} (${d.w})</strong>`, ...m.chans.map(x => won(d.by[x])), `<strong>${won(d.t)}</strong>`]))}</section>`; },
 deposit() { return top_('입금확인', '주문 후 아직 입금이 확인되지 않은 건입니다. 은행 입금 내역과 비교해 처리해 주세요') +
   table(['주문', '상품', '#주문금액', '입금자명', '결제수단', '#경과', ''], depRows().map(d => [open_('d' + d.id, d.who) + `<small>${M.fmt(d.at)}</small>`, e(d.names.map(nm).join(', ')), won(d.amt), d.dep && d.dep !== d.who ? `<strong>${e(d.dep)}</strong>` : e(d.dep), e(d.method), M.age(d.at, m.now), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), '입금을 기다리는 주문이 없습니다.'); },
-ask() { const l = live(Q, q => q.id); return top_('고객문의', '네이버페이와 톡체크아웃의 답변하지 않은 문의') + (LIVE ? `<p class="empty">${soon} 네이버페이센터와 카카오 판매자 화면에서 읽어오는 방식을 정한 뒤 붙입니다.</p>` :
-  `<div class="head">${tabs('ask', [['전체', l.length], ...['네이버', '카카오'].map(c => [c, l.filter(q => q.ch === c).length])])}</div>` +
-  (l.filter(q => F.ask === '전체' || q.ch === F.ask).map(q => `<div class="row"><span class="sub kind">${q.kind}</span><button class="open" data-open="${q.id}"><strong>${tag(q.ch)}${e(q.txt)}</strong><small>${q.who}</small></button><span class="age ${q.hot ? 'hot' : 'sub'}">${q.age}</span><button class="btn" data-done="${q.id}">처리함</button></div>`).join('') || '<p class="empty">답변할 문의가 없습니다.</p>')); },
+ask() {
+  if (LIVE) return qPage();
+  const l = live(Q, q => q.id);
+  return top_('고객문의', '네이버페이와 톡체크아웃의 답변하지 않은 문의') +
+    `<div class="head">${tabs('ask', [['전체', l.length], ...['네이버', '카카오'].map(c => [c, l.filter(q => q.ch === c).length])])}</div>` +
+    (l.filter(q => F.ask === '전체' || q.ch === F.ask).map(q => `<div class="row"><span class="sub kind">${e(q.kind)}</span><button class="open" data-open="${e(q.id)}"><strong>${tag(q.ch)}${e(q.txt)}</strong><small>${e(q.who)}</small></button><span class="age ${q.hot ? 'hot' : 'sub'}">${q.age}</span><button class="btn" data-done="${e(q.id)}">처리함</button></div>`).join('') || '<p class="empty">답변할 문의가 없습니다.</p>');
+},
 orders() { const st = ['입금전', '배송준비', '배송중', '배송완료'], n = k => m.O.filter(o => o.g === k).length;
   const l = m.O.filter(o => (F.orders === '전체' || (F.orders === '발송지연' ? o.late : o.g === F.orders)) && hit(o.oid, o.who, nm(o.p), o.ch));
   return top_('주문·배송', '최근 45일 주문에 현재 재고를 붙여 봅니다', search('주문번호, 이름, 상품')) +
@@ -143,6 +194,7 @@ setup() {
   return top_('설정', e(user.email), `<button class="btn" data-out>로그아웃</button>`) +
 `<section><div class="head"><h2>카페24</h2></div><p>${status}${expiry}</p>
 <p class="sub">주문은 10분마다 수집합니다. 로그인에 실패했다면 카페24에 직접 로그인한 뒤 필요할 때만 다시 연결하고 수집 결과를 확인해 주세요.</p>
+<p class="sub">${qi.connected ? `${QSRC} 연결됨 (최근 30일 전체 상태)${qi.last_ok_at ? `, 마지막 수집 ${M.fmt(qi.last_ok_at)}` : ''}` : e(qNote() + (qi.message ? ' ' + qi.message : ''))}</p>
 <div class="acts"><button class="btn${info.connected ? '' : ' main'}" data-c24>${info.connected ? '다시 연결' : '카페24 연결'}</button>${info.connected ? '<button class="btn main" data-sync>지금 수집</button>' : ''}</div></section>
 <section><div class="head"><h2>이지어드민 재고</h2><span class="sub">${info.stock_at ? `마지막으로 올린 때 ${M.fmt(info.stock_at)}, ${Object.values(m.P).filter(p => p.stock != null).length}개 상품` : '아직 올린 적이 없습니다'}</span></div>
 <p class="sub">이지어드민에서 내려받은 재고 엑셀을 고르거나, 표를 복사해 아래 칸에 붙여 넣으세요. 올리면 이전 재고를 모두 바꿉니다.</p>
@@ -201,7 +253,16 @@ function detail(id) {
   const pRows = p => [['재고', m.P[p].stock == null ? '재고 파일에 없는 상품' : `${m.P[p].stock}개, 발송할 주문 ${m.need(p)}개`], ...(m.inc(p) ? [['입고 예정', `${etaT(m.inc(p).eta)} ${m.incq(p)}개`]] : [])];
   const oRows = o => [['주문번호', o.oid], ['상품', `${nm(o.p)} ${o.q}개`], ['금액', `${won(o.sum)}원`], ['채널', o.ch], ...pRows(o.p)];
   if (k === 'd') { const d = m.D.find(x => x.id === key); if (!d) return; t = `${d.who} 입금확인`; to = '카페24'; rows = [['주문번호', d.id], ['주문금액', won(d.amt) + '원'], ['입금자명', d.dep || '없음'], ['결제수단', d.method], ['상품', d.names.map(nm).join(', ')], ['주문일시', M.fmt(d.at)]]; }
-  else if (k === 'q') { const q = Q.find(x => x.id === id); if (!q) return; t = `${q.who} ${q.kind}문의`; b = q.txt; to = q.ch === '네이버' ? '네이버페이센터' : '톡체크아웃 관리자'; rows = [['채널', q.ch], ['경과', q.age]]; }
+  else if (k === 'q') {
+    const q = Q.find(x => x.id === id); if (!q) return;
+    if (LIVE) {
+      t = q.txt; fin = false;
+      rows = [['출처', QSRC], ['상태', q.label], ['상품 번호', q.product || '–'], ['작성', M.fmt(q.at)], ['공개 여부', q.secret ? '비공개' : '공개']];
+    } else {
+      t = `${q.who} ${q.kind}문의`.trim(); b = q.txt; to = q.ch === '네이버' ? '네이버페이센터' : '톡체크아웃 관리자';
+      rows = [['채널', q.ch], ['경과', q.age]];
+    }
+  }
   else if (k === 'o' || k === 'c') { const o = (k === 'c' ? m.C : m.O).find(x => x.id === key); if (!o) return; t = `${o.who || o.oid} ${k === 'c' ? o.g : '주문'}`; to = '카페24';
     rows = [['상태', o.late ? `발송지연 ${o.late}영업일` : o.st], ...(k === 'c' ? [['다음 할 일', o.next], ['사유', o.reason || '없음']] : []), ['주문일시', M.fmt(o.at)], ...(o.ship ? [['배송', o.ship]] : []), ...oRows(o)]; fin = k === 'c' ? o.act : !!o.late; }
   else if (k === 'p') { if (!m.P[key]) return; const os = m.O.filter(o => o.p === key && o.g === '배송준비'), mo = m.more(key, cover, LEAD); t = nm(key); to = '이지어드민'; fin = false;
@@ -210,7 +271,7 @@ function detail(id) {
   else if (k === 'g') { const g = m.G.find(x => x.id === id); if (!g) return; t = `${nm(g.p)} ${g.q}개`; to = 'GlobalTopK'; fin = false; rows = [['진행', GS[g.step]], ['메모', g.note || '없음'], ['도착 예정', etaT(g.eta)], ...pRows(g.p)]; }
   else { const x = Msg.find(y => y.id === id); if (!x) return; t = x.who; b = x.sum; to = '슬랙'; rows = [['들어온 곳', x.ch], ['시각', x.at], ['할 일', x.todo || '없음']]; }
   if (done.has(id)) fin = false;
-  $('#dlg').innerHTML = `<header><h2 id="dt">${e(t)}</h2><button class="btn" data-close>닫기</button></header>${b ? `<blockquote>${e(b)}</blockquote>` : ''}<dl>${rows.map(([a, c]) => `<dt>${a}</dt><dd>${e(c)}</dd>`).join('')}</dl><div class="acts">${fin ? `<button class="btn main" data-done="${e(id)}">처리함</button>` : ''}</div><p class="sub">${to}에서 처리한 뒤 여기서 "처리함"을 누르면 목록에서 사라집니다.</p>`;
+  $('#dlg').innerHTML = `<header><h2 id="dt">${e(t)}</h2><button class="btn" data-close>닫기</button></header>${b ? `<blockquote>${e(b)}</blockquote>` : ''}<dl>${rows.map(([a, c]) => `<dt>${a}</dt><dd>${e(c)}</dd>`).join('')}</dl><div class="acts">${fin ? `<button class="btn main" data-done="${e(id)}">처리함</button>` : ''}</div><p class="sub">${LIVE && k === 'q' ? '답변 상태는 카페24와 동기화됩니다. 제목과 본문은 카페24 관리자에서 확인해 주세요.' : e(to) + '에서 처리한 뒤 여기서 "처리함"을 누르면 목록에서 사라집니다.'}</p>`;
   if (!$('#dlg').open) $('#dlg').showModal();
 }
 let timer;
@@ -254,7 +315,7 @@ document.addEventListener('click', async ev => {
           return;
         }
         await reload(1);
-        toast(`주문 ${data.orders}건을 수집했습니다.`);
+        toast(`주문 ${data.orders}건${data.inquiries != null ? `, 최근 ${QDAYS}일 상품 문의 ${data.inquiries}건` : ''}을 수집했습니다.`);
       } finally { b.disabled = false; b.textContent = '지금 수집'; }
     }
     else if ('ssave' in d) { const rows = M.stockRows(pend.rows, pend.head, pend.cols); const { error } = await sb.rpc('replace_stock', { rows }); if (error) throw error; pend = null; await reload(1); toast(`${rows.length}개 상품의 재고를 저장했습니다.`); }
