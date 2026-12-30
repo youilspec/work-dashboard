@@ -107,6 +107,6 @@ t "통째로 거절된 뒤에도 목록은 그대로"        "$(m "select tt.sna
 ( m "select ingest_channels(tt.pay(jsonb_build_array(tt.sec('naverpay','delay', (select jsonb_agg(tt.d('Y-' || g, 3)) from generate_series(1001, 1200) g))), 0.001))" >/dev/null ) &
 wait
 t "동시에 두 번 넣어도 한쪽의 완전한 목록만 남는다" "$(m "select count(*) in (200, 300), count(*) = (select count from channel_status() where channel = 'naverpay' and kind = 'delay') from channel_items where channel = 'naverpay' and kind = 'delay'")" "t|t"
-psql "${P[@]}" -qAt -c "update channel_state set ran_at = now() - interval '2 hours', last_ok_at = now() - interval '2 hours' where channel = 'talkcheckout' and kind = 'inquiry'"
+psql "${P[@]}" -qAt -c "update channel_state set code = 'ok', ran_at = now() - interval '2 hours', last_ok_at = now() - interval '2 hours' where channel = 'talkcheckout' and kind = 'inquiry'"
 t "성공 후 90분이 지나면 stale로 바뀐다 (건수는 마지막 성공 기준)" "$(m "select state || '/' || count from channel_status() where channel = 'talkcheckout' and kind = 'inquiry'")" "stale/1"
 echo "$n개 확인"; [[ $ok == 1 ]] && echo "채널 수신 확인 모두 통과" || { echo "채널 수신 확인 실패"; exit 1; }
