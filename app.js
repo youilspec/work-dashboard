@@ -247,7 +247,7 @@ setup() {
 <div class="acts"><button class="btn" data-cfeed>수집 결과 넣기</button></div><div id="cres" class="sub" role="status"></div></section>
 <section><div class="head"><h2>중국 구매(GTK)</h2><span class="sub">${GT?.last_ok_at ? `마지막 수집 ${M.fmt(GT.last_ok_at)}, 파운드마레 ${GT.count}줄` : '아직 받은 적이 없습니다'}</span></div>
 ${gtkBad() ? `<p class="hot">${e(gtkBad())}</p>` : ''}<p class="sub">재고 동기화 루틴이 GTK 신청내역을 읽어 아래 칸에 넣습니다. 직접 넣을 일은 없습니다.</p>
-<textarea id="gfeed" rows="2" placeholder='{"version":1,"run_at":"…","items":[…]}' aria-label="GTK 수집 결과"></textarea>
+<textarea id="gfeed" rows="2" data-got="${[...m.GR, ...m.G.filter(g => g.by === 'undo')].map(g => g.it).join(',')}" placeholder='{"version":1,"run_at":"…","items":[…]}' aria-label="GTK 수집 결과"></textarea>
 <div class="acts"><button class="btn" data-gfeed>GTK 결과 넣기</button></div><div id="gres" class="sub" role="status"></div></section>
 <section><div class="head"><h2>이지어드민 재고</h2><span class="sub">${info.stock_at ? `마지막으로 올린 때 ${M.fmt(info.stock_at)}, ${Object.values(m.P).filter(p => p.stock != null).length}개 상품` : '아직 올린 적이 없습니다'}</span></div>
 <p class="sub">이지어드민에서 내려받은 재고 엑셀을 고르거나, 표를 복사해 아래 칸에 붙여 넣으세요. 올리면 이전 재고를 모두 바꿉니다.</p>
