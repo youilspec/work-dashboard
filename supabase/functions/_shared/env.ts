@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
-import type { Cfg, InquiryRow, ItemRow, OrderRow, QnaCfg, Store, Token } from './core.ts';
+import { type Cfg, type InquiryRow, type ItemRow, type OrderRow, type QnaCfg, qnaSince, type Store, type Token } from './core.ts';
 
 const need = (k: string) => { const v = Deno.env.get(k); if (!v) throw new Error(`${k} 값이 설정되지 않았습니다.`); return v; };
 export const admin = () => createClient(need('SUPABASE_URL'), need('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
@@ -9,7 +9,7 @@ export const cfg = (): Cfg => ({
 });
 export const qna = (): QnaCfg => ({
   boards: (Deno.env.get('CAFE24_QNA_BOARDS') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
-  since: Deno.env.get('CAFE24_QNA_SINCE') || '2010-01-01',
+  since: qnaSince(new Date()),
 });
 export const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });

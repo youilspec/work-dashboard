@@ -74,23 +74,31 @@ deno test --allow-read tests/          # 수집 로직과 화면 계산
 tests/sql_test.sh -h <호스트> -U postgres <빈 데이터베이스>   # 접근 권한 (로컬 PostgreSQL)
 ```
 
-## 카페24 미답변 Q&A (초안, 아직 적용 전)
+## 카페24 Q&A 답변 전 글 (초안, 아직 적용 전)
 
-카페24 게시판 글 중 답변하지 않은 글(`reply_status=N`)을 고객문의 칸에 "카페24 Q&A"로 보여 줍니다.
+카페24 게시판 글 중 **최근 30일 안에 쓰였고 상태가 "답변 전"(`reply_status=N`)인 글**을 고객문의 칸에 "카페24 Q&A"로 보여 줍니다.
+30일보다 오래된 답변 전 글, "처리중"(P) 글, 네이버페이와 톡체크아웃 문의는 포함하지 않습니다. 화면에도 그렇게 적습니다.
 
-- 전체 기간을 360일 이하 구간으로 나눠 100건씩 끝까지 읽습니다. 한 구간에 글이 너무 많으면 구간을 더 나눕니다.
-- 글 번호나 작성 시각을 읽지 못한 글이 하나라도 있으면 건너뛰지 않고 수집 전체를 실패로 처리합니다.
-- 목록 교체는 데이터베이스 함수 `replace_inquiries` 하나로 한 번에 합니다. 도중에 실패하면 전부 취소되고, 수집이 겹쳐 돌면 차례로 처리하며, 더 오래된 수집 결과로는 덮어쓰지 않습니다.
-- 모든 구간을 끝까지 읽었을 때만 목록을 바꿉니다. 중간에 실패하면 기존 목록을 그대로 두고 "연결되지 않았습니다"와 마지막 성공 시각을 보여 줍니다. 주문 수집에는 영향이 없습니다.
+- 게시판마다 매 수집 때 오늘(한국 날짜) 기준 최근 30일 한 구간을 100건씩 끝까지 읽습니다.
+- 읽는 도중 목록이 밀리는 것을 알아채기 위해 페이지를 한 줄씩 겹쳐 읽습니다. 밀리면 그 구간을 처음부터 다시 읽고, 세 번 해도 안 되면 실패로 처리합니다.
+- 글 번호나 작성 시각을 읽지 못한 글, 같은 글의 중복, 기간 밖의 글, 다른 게시판의 글이 하나라도 있으면 수집 전체를 실패로 처리합니다.
+- 목록 교체는 데이터베이스 함수 `replace_inquiries` 하나로 한 번에 합니다. 도중에 실패하면 전부 취소되고, 수집이 겹치면 차례로 처리하며, 더 오래된 수집 결과로는 덮어쓰지 않습니다.
+- 실패하면 기존 목록을 그대로 두고 "연결되지 않았습니다"와 마지막 성공 시각을 보여 줍니다. 주문 수집에는 영향이 없습니다.
 - 저장하는 것: 게시판 번호, 글 번호, 제목(80자), 작성 시각, 상품 번호, 비밀글 여부. 본문, 이메일, 회원 아이디, IP, 주문번호, 작성자 이름은 저장하지 않습니다.
+
+알아챌 수 없는 경우:
+
+- 이미 읽은 범위에서 글 하나가 답변돼 빠지는 것과 새 글 하나가 끼어드는 것이 두 요청 사이에 함께 일어나 자리가 그대로인 경우. 새 글은 다음 수집(10분 뒤)에 잡힙니다.
+- 카페24가 같은 요청에 글 순서를 매번 다르게 주는데 겹친 한 줄만 우연히 같은 경우.
+- 서버가 조건에 맞는 글을 아예 돌려주지 않는 경우(예: 끝 날짜를 포함하지 않아 오늘 쓴 글이 빠짐). 실제 첫 호출 때 오늘 쓴 글이 보이는지 확인해야 합니다.
 
 적용할 때 필요한 것 (순서대로):
 
 1. SQL Editor에서 `supabase/migrations/0002_inquiries.sql` 실행
 2. 카페24 앱에 "게시판 읽기"(mall.read_community) 권한 추가
-3. Secrets에 `CAFE24_SCOPE` = `mall.read_order,mall.read_community`, `CAFE24_QNA_BOARDS` = Q&A 게시판 번호(여러 개면 쉼표), 필요하면 `CAFE24_QNA_SINCE` = 가장 오래된 날짜(기본 2010-01-01)
+3. Secrets에 `CAFE24_SCOPE` = `mall.read_order,mall.read_community`, `CAFE24_QNA_BOARDS` = Q&A 게시판 번호(여러 개면 쉼표)
 4. `cafe24-sync` 함수를 `dist/cafe24-sync.ts`로 다시 올리기
 5. 대시보드 설정에서 "다시 연결"로 동의
 
-공식 문서(https://apidocs.cafe24.com/en/docs/admin/get-boards-by-board-no-articles)에서 확인한 것: 경로 `GET /boards/{board_no}/articles`, 권한 read_community, 한 번에 100건, 초당 40회.
-확인하지 못한 것(문서 페이지에서 표가 읽히지 않음): 요청 파라미터 이름 `reply_status`, `start_date`, `end_date`, `limit`, `offset`과 offset 상한, 응답 필드 이름 `articles`, `article_no`, `created_date`, `title`, `product_no`, `secret`, `notice`, `deleted`, `reply_depth`, `board_no`. 이름이 다르면 수집이 실패로 기록되고 목록은 바뀌지 않습니다.
+공식 문서(2026-12-01판)에서 확인된 것: 경로 `GET /boards/{board_no}/articles`, 권한 read_community, `reply_status` N=답변 전 / P=처리중 / C=답변 완료, `offset` 0~8000, `limit` 1~100, 응답의 `article_no`, `board_no`, `created_date`, `title`.
+확인되지 않은 것: `start_date`와 `end_date`의 이름과 끝 날짜 포함 여부, 시간대, 글 순서가 고정인지, 응답 배열 이름 `articles`, `product_no`, `secret`, `notice`, `deleted`, `reply_depth`. 실제 API로는 아직 한 번도 호출하지 않았습니다.

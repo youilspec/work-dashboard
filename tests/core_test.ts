@@ -1,4 +1,4 @@
-import { accessToken, authorizeUrl, fetchOrders, type InquiryRow, kst, mapArticle, mapOrder, Reauth, type Store, sync, syncInquiries, type Token, windows } from '../supabase/functions/_shared/core.ts';
+import { accessToken, authorizeUrl, fetchOrders, type InquiryRow, kst, mapArticle, mapOrder, Reauth, type Store, sync, qnaSince, QNA_DAYS, syncInquiries, type Token, windows } from '../supabase/functions/_shared/core.ts';
 import { assert, assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
 
 const cfg = { mallId: 'shop', clientId: 'cid', clientSecret: 'sec', redirectUri: 'https://x.supabase.co/functions/v1/cafe24-auth', scope: 'mall.read_order' };
@@ -85,16 +85,18 @@ const board = (all: any[], calls: URL[] = [], fail?: (u: URL) => Response | unde
 }) as typeof fetch;
 const nowait = () => Promise.resolve();
 
-Deno.test('전체 기간을 1년 이하 구간으로 빈틈없이, 겹치지 않게 나눈다', () => {
+Deno.test('전체 기간을 1년 이하 구간으로 빈틈없이 나누고, 이웃한 구간은 경계 날짜 하루를 함께 가진다', () => {
   const w = windows('2023-01-01', now);
   assertEquals(w[0][0], '2023-01-01'); assertEquals(w.at(-1)![1], '2026-12-30');
   for (let i = 0; i < w.length; i++) {
     const days = (+new Date(w[i][1]) - +new Date(w[i][0])) / 864e5 + 1;
     assert(days >= 1 && days <= 360);
-    if (i) assertEquals(+new Date(w[i][0]) - +new Date(w[i - 1][1]), 864e5);
+    if (i) assertEquals(w[i][0], w[i - 1][1]);
   }
   assertEquals(windows('2026-12-30', now), [['2026-12-30', '2026-12-30']]);
   assertEquals(windows('2027-01-05', now), []);
+  assertEquals(windows('2026-12-29', now), [['2026-12-29', '2026-12-30']]);
+  assertThrows(() => windows('2026/01/01', now), Error, '날짜 형식');
 });
 Deno.test('글 한 건: 제목과 최소 정보만 남기고 개인정보는 버린다', () => {
   const r = mapArticle(art(7, '2026-12-01', { title: '가'.repeat(200), secret: 'T' }), 6, now)!;
@@ -115,8 +117,8 @@ Deno.test('잘못된 글이 하나라도 섞이면 수집 전체가 실패하고
   for (const [bad, why] of [[art(500, '2026-12-11', { article_no: null }), '글 번호'], [{ ...art(501, '2026-12-11'), created_date: undefined }, '작성 시각'], [art(502, '2026-12-11', { article_no: 'x9' }), '글 번호'], [art(503, '2026-12-11', { board_no: 7 }), '다른 게시판']] as const) {
     const a = live(); a.s.inq = [...old];
     // deno-lint-ignore no-explicit-any
-    const f = ((u: string) => { const o = +new URL(u).searchParams.get('offset')!; const all: any[] = [...good, bad]; return Promise.resolve(res({ articles: new URL(u).searchParams.get('end_date') === '2026-12-30' ? all.slice(o, o + 100) : [] })); }) as typeof fetch;
-    assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, f, now, nowait), null);
+    const f = ((u: string) => { const o = +new URL(u).searchParams.get('offset')!; const all: any[] = [...good, bad]; return Promise.resolve(res({ articles: all.slice(o, o + 100) })); }) as typeof fetch;
+    assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), null);
     assertEquals(a.s.inq, old); assertEquals(a.s.replaced, null); assertEquals(a.s.qstate[0], false); assert(a.s.qstate[1].includes(why), a.s.qstate[1]);
   }
 });
@@ -135,7 +137,7 @@ Deno.test('오래된 글까지 모든 구간과 페이지를 읽고, 답변된 �
   assertEquals(a.s.qstate, [true, '', 233]);
   assert(calls.every((u) => u.searchParams.get('reply_status') === 'N' && u.searchParams.get('limit') === '100' && u.pathname.endsWith('/admin/boards/6/articles')));
   assert(calls.every((u) => (+new Date(u.searchParams.get('end_date')!) - +new Date(u.searchParams.get('start_date')!)) / 864e5 < 365));
-  assertEquals(calls.filter((u) => u.searchParams.get('end_date') === '2026-12-30').map((u) => u.searchParams.get('offset')), ['0', '100', '200']);
+  assertEquals(calls.filter((u) => u.searchParams.get('end_date') === '2026-12-30').map((u) => u.searchParams.get('offset')), ['0', '99', '198']);
   assert(!/홍길동|hong@|본문/.test(JSON.stringify(a.s.inq)));
 });
 Deno.test('한 구간에 글이 아주 많으면 자르지 않고 구간을 나눠 끝까지 읽는다', async () => {
@@ -149,7 +151,7 @@ Deno.test('중간에 실패하거나 권한이 없으면 기존 목록을 지우
   const all = Array.from({ length: 150 }, (_, i) => art(i + 1, '2026-12-10'));
   // 두 번째 페이지에서 서버 오류
   const a = live(); a.s.inq = [...old];
-  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, board(all, [], (u) => u.searchParams.get('offset') === '100' ? res({ error: { message: 'boom' } }, 500) : undefined), now, nowait), null);
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, board(all, [], (u) => u.searchParams.get('offset') === '99' ? res({ error: { message: 'boom' } }, 500) : undefined), now, nowait), null);
   assertEquals(a.s.inq, old); assertEquals(a.s.replaced, null); assertEquals(a.s.qstate[0], false); assert(a.s.qstate[1].includes('boom'));
   // 토큰에 게시판 권한이 없어 카페24가 거절
   const b = live(); b.s.inq = [...old];
@@ -172,4 +174,106 @@ Deno.test('미답변 글이 하나도 없으면 목록을 비우고, 여러 게�
   assertEquals(a.s.inq, []);
   const b = live();
   assertEquals(await syncInquiries(b.store, qcfg, { boards: [6, 9], since: '2026-01-01' }, board([art(1, '2026-12-01'), art(1, '2026-12-02', { board_no: 9 })]), now, nowait), 2);
+});
+
+// ---- 문서 값과의 대조, 읽는 도중 목록이 바뀌는 경우
+Deno.test('문서 값: limit 100, offset은 8000을 넘지 않고, reply_status=N만 요청하며 P와 C는 받아도 버린다', async () => {
+  const all = [...Array.from({ length: 9000 }, (_, i) => art(i + 1, `2026-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`)), art(20001, '2026-12-05', { reply_status: 'P' }), art(20002, '2026-12-05', { reply_status: 'C' })];
+  const a = live(), calls: URL[] = [];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-01-01' }, board(all, calls), now, nowait), 9000);
+  assert(calls.every((u) => +u.searchParams.get('offset')! >= 0 && +u.searchParams.get('offset')! <= 8000 && u.searchParams.get('limit') === '100' && u.searchParams.get('reply_status') === 'N'));
+  assert(calls.some((u) => +u.searchParams.get('offset')! > 7900), '한도 근처까지 읽는 경우가 시험에 포함돼야 함');
+  assert(!a.s.inq.some((r: InquiryRow) => r.article_no > 20000));
+});
+// 호출이 일어날 때마다 목록을 바꿀 수 있는 가짜 게시판. 순서는 최신 글이 먼저입니다.
+// deno-lint-ignore no-explicit-any
+const moving = (list: any[], onCall: (n: number, list: any[]) => void, calls: URL[] = []) => ((u: string) => {
+  const url = new URL(u), q = url.searchParams, off = +q.get('offset')!; calls.push(url); onCall(calls.length, list);
+  const hit = list.filter((a) => a.created_date.slice(0, 10) >= q.get('start_date')! && a.created_date.slice(0, 10) <= q.get('end_date')!);
+  return Promise.resolve(res({ articles: hit.slice(off, off + 100) }));
+}) as typeof fetch;
+const many = (n: number) => Array.from({ length: n }, (_, i) => art(1000 - i, '2026-12-10'));
+const oldList = [{ board_no: 6, article_no: 5, title: '기존 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+
+Deno.test('읽는 도중 앞쪽 글이 답변돼 한 칸 밀리면 알아채고 그 구간을 다시 읽어 빠진 글 없이 끝낸다', async () => {
+  const a = live(), list = many(250), calls: URL[] = [];
+  // 첫 페이지를 준 직후, 이미 읽은 글 하나가 답변되어 목록에서 빠진다
+  const f = moving(list, (n, l) => { if (n === 2) l.splice(3, 1); }, calls);
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), 249);
+  assertEquals(new Set(a.s.inq.map((r: InquiryRow) => r.article_no)), new Set(list.map((x) => x.article_no)));
+  assertEquals(calls.map((u) => u.searchParams.get('offset')), ['0', '99', '0', '99', '198']);
+});
+Deno.test('겹쳐 읽지 않았다면 빠졌을 글: 밀림을 무시하면 한 건이 사라진다는 것을 확인', () => {
+  const list = many(250), p1 = list.slice(0, 100); list.splice(3, 1); const p2 = list.slice(100, 200), p3 = list.slice(200, 300);
+  const got = new Set([...p1, ...p2, ...p3].map((x) => x.article_no));
+  assertEquals(list.filter((x) => !got.has(x.article_no)).length, 1); // 겹침 없이 100씩 읽으면 답변 전 글 하나를 놓친다
+});
+Deno.test('읽는 도중 새 글이 맨 앞에 올라와 밀려도 알아챈다', async () => {
+  const a = live(), list = many(250), calls: URL[] = [];
+  const f = moving(list, (n, l) => { if (n === 2) l.unshift(art(5000, '2026-12-10')); }, calls);
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), 251);
+  assert(a.s.inq.some((r: InquiryRow) => r.article_no === 5000)); assert(calls.length > 3);
+});
+Deno.test('목록이 계속 바뀌어 세 번 다시 읽어도 안 되면 실패로 처리하고 기존 목록을 남긴다', async () => {
+  const a = live(); a.s.inq = [...oldList]; const list = many(400);
+  const f = moving(list, (n, l) => { if (n % 2 === 0) l.splice(0, 1); });
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), null);
+  assertEquals(a.s.inq, oldList); assertEquals(a.s.replaced, null); assert(a.s.qstate[1].includes('계속 바뀌어'), a.s.qstate[1]);
+});
+Deno.test('마지막 글이 답변돼 다음 페이지가 비어도 정상 종료로 오해하지 않는다', async () => {
+  const a = live(); a.s.inq = [...oldList]; const list = many(100);
+  // 정확히 100건이라 다음 페이지를 겹쳐 확인하는데, 그 사이 계속 글이 빠져 겹친 줄이 사라진다
+  const f = moving(list, (n, l) => { if (n % 2 === 0) l.pop(); });
+  const r = await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait);
+  assert(r === null ? a.s.inq === a.s.inq && a.s.replaced === null : a.s.inq.length === list.length);
+});
+Deno.test('한 구간 안에서 같은 글이 두 번 오면 실패로 처리한다', async () => {
+  const a = live(); a.s.inq = [...oldList];
+  const f = (() => Promise.resolve(res({ articles: [art(1, '2026-12-10'), art(2, '2026-12-10'), art(1, '2026-12-10')] }))) as typeof fetch;
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), null);
+  assertEquals(a.s.inq, oldList);
+});
+Deno.test('날짜 조건이 무시돼 기간 밖의 글이 오면 실패로 처리한다', async () => {
+  const a = live(); a.s.inq = [...oldList];
+  const f = (() => Promise.resolve(res({ articles: [art(1, '2026-12-10'), art(2, '2021-03-01')] }))) as typeof fetch;
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), null);
+  assertEquals(a.s.inq, oldList); assert(a.s.qstate[1].includes('기간'), a.s.qstate[1]);
+});
+Deno.test('한 번에 100건보다 많이 오면 실패로 처리한다', async () => {
+  const a = live(); a.s.inq = [...oldList];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, (() => Promise.resolve(res({ articles: many(101) }))) as typeof fetch, now, nowait), null);
+  assertEquals(a.s.inq, oldList);
+});
+Deno.test('구간 경계: 끝 날짜를 포함하지 않는 서버여도 경계 날짜의 글이 빠지지 않고, 포함하는 서버여도 두 번 세지 않는다', async () => {
+  const w = windows('2025-01-01', now); assert(w.length >= 3); const edge = w[0][1], edge2 = w[1][1];
+  const all = [art(1, edge), art(2, edge2), art(3, '2025-01-01'), art(4, '2026-12-29')];
+  // deno-lint-ignore no-explicit-any
+  const server = (inclusive: boolean) => ((u: string) => { const q = new URL(u).searchParams, off = +q.get('offset')!; const hit = all.filter((x: any) => x.created_date.slice(0, 10) >= q.get('start_date')! && (inclusive ? x.created_date.slice(0, 10) <= q.get('end_date')! : x.created_date.slice(0, 10) < q.get('end_date')!)); return Promise.resolve(res({ articles: hit.slice(off, off + 100) })); }) as typeof fetch;
+  for (const inc of [true, false]) {
+    const a = live();
+    assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2025-01-01' }, server(inc), now, nowait), 4);
+    assertEquals(a.s.inq.map((r: InquiryRow) => r.article_no).sort(), [1, 2, 3, 4]);
+  }
+});
+Deno.test('알려진 한계: 이미 읽은 범위에서 한 건이 빠지고 한 건이 끼어들어 자리가 그대로면 알아채지 못한다 (다음 수집에서 잡힌다)', async () => {
+  const a = live(), list = many(250);
+  // 2번째 호출 전에: 3번째 글이 답변돼 빠지고, 50번째 자리에 새 글이 끼어든다. 99번째 줄의 자리는 그대로다
+  const f = moving(list, (n, l) => { if (n === 2) { l.splice(3, 1); l.splice(50, 0, art(7000, '2026-12-10')); } });
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6], since: '2026-12-01' }, f, now, nowait), 250);
+  assert(!a.s.inq.some((r: InquiryRow) => r.article_no === 7000)); // 새 글은 이번에는 빠진다
+  assert(a.s.inq.some((r: InquiryRow) => r.article_no === 997));   // 방금 답변된 글은 이번에는 남는다
+  const b = live(); assertEquals(await syncInquiries(b.store, qcfg, { boards: [6], since: '2026-12-01' }, moving(list, () => {}), now, nowait), 250);
+  assert(b.s.inq.some((r: InquiryRow) => r.article_no === 7000) && !b.s.inq.some((r: InquiryRow) => r.article_no === 997));
+});
+
+Deno.test('수집 범위는 오늘 기준 최근 30일 한 구간이고, 그보다 오래된 답변 전 글은 읽지 않는다', async () => {
+  assertEquals([QNA_DAYS, qnaSince(now)], [30, '2026-11-30']);
+  assertEquals(qnaSince(new Date('2026-12-30T15:30:00Z')), '2026-12-01'); // 한국 시각으로는 12월 31일
+  assertEquals(windows(qnaSince(now), now), [['2026-11-30', '2026-12-30']]);
+  const a = live(), calls: URL[] = [];
+  a.s.inq = [{ board_no: 6, article_no: 1, title: '예전에는 범위 안이던 글', created_at: 'x', product_no: null, secret: false, synced_at: 'old' }];
+  const all = [art(1, '2026-11-29'), art(2, '2026-11-30'), art(3, '2026-12-30'), art(4, '2019-01-01')];
+  assertEquals(await syncInquiries(a.store, qcfg, { boards: [6, 9], since: qnaSince(now) }, board(all, calls), now, nowait), 2);
+  assertEquals(a.s.inq.map((r: InquiryRow) => r.article_no).sort(), [2, 3]);
+  assertEquals(calls.map((u) => [u.pathname.split('/').at(-2), u.searchParams.get('start_date'), u.searchParams.get('end_date')]), [['6', '2026-11-30', '2026-12-30'], ['9', '2026-11-30', '2026-12-30']]);
 });

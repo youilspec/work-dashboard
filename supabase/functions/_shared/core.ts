@@ -117,36 +117,75 @@ export async function sync(s: Store, c: Cfg, f: F = fetch, now = new Date(), day
 }
 
 // ---- 미답변 Q&A (게시판 글). 주문 수집과 따로 돌고, 실패해도 주문 수집에는 영향을 주지 않습니다.
-const DAY = 864e5, PAGE = 100, MAX_OFFSET = 8000, SPAN = 360;
-// 날짜 검색은 한 번에 1년까지라서 전체 기간을 360일 이하 구간으로 나눕니다. 구간은 서로 겹치지 않고 빈 날도 없습니다.
+// 공식 문서(2026-12-01) 기준: limit 1~100, offset 0~8000, reply_status N=답변 전 / P=처리중 / C=답변 완료.
+const DAY = 864e5, PAGE = 100, MAX_OFFSET = 8000, SPAN = 360, TRIES = 3;
+const dkey = (d: Date) => d.toISOString().slice(0, 10);
+const dnum = (k: string) => +new Date(k + 'T00:00:00Z');
+// 날짜 검색은 한 번에 1년까지라서 전체 기간을 360일 이하 구간으로 나눕니다.
+// 이웃한 구간은 경계 날짜 하루를 함께 포함합니다. 끝 날짜를 서버가 포함하든 안 하든 경계의 글이 빠지지 않게 하려는 것이고,
+// 두 번 읽힌 글은 글 번호로 하나로 합칩니다.
 export function windows(since: string, now: Date, span = SPAN): [string, string][] {
   const out: [string, string][] = [], end = ymd(now);
-  let a = new Date(since + 'T00:00:00Z');
-  if (isNaN(+a)) throw new Error('CAFE24_QNA_SINCE 날짜 형식이 잘못되었습니다 (예: 2015-01-01).');
-  const key = (d: Date) => d.toISOString().slice(0, 10);
-  while (key(a) <= end) {
-    const b = new Date(+a + (span - 1) * DAY), to = key(b) > end ? end : key(b);
-    out.push([key(a), to]); a = new Date(+b + DAY);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || isNaN(dnum(since))) throw new Error('CAFE24_QNA_SINCE 날짜 형식이 잘못되었습니다 (예: 2015-01-01).');
+  for (let a = since; a <= end;) {
+    const b = dkey(new Date(dnum(a) + (span - 1) * DAY)), to = b > end ? end : b;
+    out.push([a, to]);
+    if (to === end) break;
+    a = to;
   }
   return out;
 }
+// 수집 범위: 게시판마다 매번 오늘(한국 날짜) 기준 최근 30일만 읽습니다. 그보다 오래된 답변 전 글은 대상이 아닙니다.
+export const QNA_DAYS = 30;
+export const qnaSince = (now: Date) => ymd(new Date(+now - QNA_DAYS * DAY));
+class Shifted extends Error {}
+// 한 구간을 끝까지 읽습니다. 읽는 도중 글이 답변되거나 새로 올라와 순서가 밀리면 글이 빠질 수 있어서, 아래 세 가지로 알아챕니다.
+//  1) 다음 페이지를 한 줄 겹쳐서 요청해, 앞 페이지의 마지막 글이 다음 페이지의 첫 글과 같은지 봅니다.
+//  2) 같은 글이 한 구간 안에서 두 번 나오면 밀린 것으로 봅니다.
+//  3) 요청한 기간과 하루 넘게 어긋난 글이 오면 날짜 조건이 먹지 않은 것으로 봅니다.
 // deno-lint-ignore no-explicit-any
-async function articles(c: Cfg, token: string, board: number, from: string, to: string, f: F, wait: (ms: number) => Promise<void>): Promise<any[]> {
-  const out = [];
-  for (let offset = 0; ; offset += PAGE) {
-    if (offset > MAX_OFFSET) {
-      // 한 구간에 글이 너무 많으면 잘라 버리지 않고 구간을 반으로 나눠 다시 읽습니다.
-      if (from === to) throw new Error(`${from} 하루의 글이 너무 많아 끝까지 읽지 못했습니다.`);
-      const a = +new Date(from + 'T00:00:00Z'), b = +new Date(to + 'T00:00:00Z'), mid = new Date(a + Math.floor((b - a) / DAY / 2) * DAY);
-      const k = (d: Date) => d.toISOString().slice(0, 10);
-      return [...await articles(c, token, board, from, k(mid), f, wait), ...await articles(c, token, board, k(new Date(+mid + DAY)), to, f, wait)];
-    }
+async function readWindow(c: Cfg, token: string, board: number, from: string, to: string, f: F, wait: (ms: number) => Promise<void>): Promise<any[] | 'split'> {
+  const out = [], ids = new Set<string>(), id = (a: unknown) => String((a as { article_no?: unknown })?.article_no);
+  for (let offset = 0; ; offset += PAGE - 1) {
+    if (offset > MAX_OFFSET) return 'split';
     const q = new URLSearchParams({ reply_status: 'N', start_date: from, end_date: to, limit: String(PAGE), offset: String(offset) });
     const j = await get(`${base(c)}/admin/boards/${board}/articles?${q}`, token, f, wait);
     if (!Array.isArray(j.articles)) throw new Error('카페24 게시판 응답 형식이 예상과 다릅니다.');
-    out.push(...j.articles);
+    if (j.articles.length > PAGE) throw new Error('카페24가 요청한 것보다 많은 글을 한 번에 보냈습니다.');
+    let page = j.articles;
+    if (offset > 0) {
+      if (!page.length || id(page[0]) !== id(out[out.length - 1])) throw new Shifted();
+      page = page.slice(1);
+    }
+    for (const a of page) {
+      if (ids.has(id(a))) throw new Shifted();
+      ids.add(id(a));
+      const d = kst(a?.created_date);
+      if (d) { const k = dnum(ymd(new Date(d))); if (k < dnum(from) - DAY || k > dnum(to) + DAY) throw new Error(`요청한 기간(${from}~${to}) 밖의 글이 왔습니다. 날짜 조건이 적용되지 않은 것 같습니다.`); }
+      out.push(a);
+    }
     if (j.articles.length < PAGE) return out;
   }
+}
+// deno-lint-ignore no-explicit-any
+async function articles(c: Cfg, token: string, board: number, from: string, to: string, f: F, wait: (ms: number) => Promise<void>): Promise<any[]> {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await readWindow(c, token, board, from, to, f, wait);
+      if (r !== 'split') return r;
+      break;
+    } catch (e) {
+      if (!(e instanceof Shifted)) throw e;
+      // 밀림을 알아채면 그 구간을 처음부터 다시 읽고, 계속 밀리면 수집 전체를 실패로 돌립니다.
+      if (i >= TRIES) throw new Error(`게시판 ${board}의 ${from}~${to} 구간을 읽는 동안 목록이 계속 바뀌어 끝까지 읽지 못했습니다.`);
+      await wait(500 * i);
+    }
+  }
+  // offset 한도(8000)를 넘는 구간은 자르지 않고 반으로 나눠 다시 읽습니다. 나눈 두 구간도 경계 날짜를 함께 포함합니다.
+  if (from === to) throw new Error(`${from} 하루의 글이 너무 많아 끝까지 읽지 못했습니다.`);
+  const days = Math.round((dnum(to) - dnum(from)) / DAY), mid = dkey(new Date(dnum(from) + Math.floor(days / 2) * DAY));
+  const second = days === 1 ? to : mid;
+  return [...await articles(c, token, board, from, mid, f, wait), ...await articles(c, token, board, second, to, f, wait)];
 }
 const yes = (v: unknown) => v === 'T' || v === true;
 // deno-lint-ignore no-explicit-any
