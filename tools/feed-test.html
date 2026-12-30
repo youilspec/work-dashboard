@@ -23,8 +23,9 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;p
 'use strict';
 const KEY = 'feed-test-store', $ = s => document.querySelector(s), DAY = 864e5;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const load = () => { try { return JSON.parse(sessionStorage.getItem(KEY)) || { items: {}, state: {} }; } catch { return { items: {}, state: {} }; } };
-const save = s => sessionStorage.setItem(KEY, JSON.stringify(s));
+let mem = null; // 탭 저장소를 쓸 수 없는 환경에서는 페이지가 열려 있는 동안만 기억합니다
+const load = () => { try { return JSON.parse(sessionStorage.getItem(KEY) ?? mem) || { items: {}, state: {} }; } catch { try { return JSON.parse(mem) || { items: {}, state: {} }; } catch { return { items: {}, state: {} }; } } };
+const save = s => { mem = JSON.stringify(s); try { sessionStorage.setItem(KEY, mem); } catch { /* 메모리에만 둠 */ } };
 const kday = d => new Date(+new Date(d) + 9 * 36e5).toISOString().slice(0, 10), shift = (k, n) => new Date(+new Date(k + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const TS = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/, DT = /^\d{4}-\d\d-\d\d$/, CAP = 10000;
 const mask = (t, keepNl) => { let s = String(t ?? '').replace(/\r/g, ''); s = keepNl ? s.replace(/[\x01-\x09\x0b-\x1f\x7f]+/g, ' ') : s.replace(/[\x00-\x1f\x7f]+/g, ' ');
@@ -95,7 +96,7 @@ $('#show').onclick = () => { const s = load(), items = Object.values(s.items), s
     '<table><tr><th>칸</th><th>상태</th><th>건수</th><th>조회 기간</th><th>답변 완료 기간</th><th>지연 필터</th><th>사유</th></tr>' + (st.map(([k, v]) => `<tr data-state="${k}=${v.code}"><td>${esc(k)}</td><td>${esc(v.code)}</td><td>${v.count ?? '-'}</td><td>${v.range ? esc(v.range.from + '~' + v.range.to) : '-'}</td><td>${v.answered_range ? esc(v.answered_range.from + '~' + v.answered_range.to) : '-'}</td><td>${v.verified == null ? '-' : v.verified ? '확인됨' : '미검증'}</td><td>${esc(v.message)}</td></tr>`).join('') || '<tr><td colspan="7">받은 적 없음 (0건이 아니라 미연결)</td></tr>') + '</table>' +
     '<table><tr><th>채널</th><th>종류</th><th>끝번호</th><th>상태</th><th>목록</th><th>상품, 제목</th><th>본문</th><th>답변</th></tr>' + items.map(i => `<tr data-item="${i.channel}:${i.kind}:${i.tail}"><td>${i.channel}</td><td>${i.kind}</td><td>${esc(i.tail)}</td><td>${i.status}</td><td>${i.present ? '있음' : '없음'}</td><td>${esc([i.product, i.title].filter(Boolean).join(' / '))}</td>` +
       ['body', 'answer'].map(f => `<td>${i[f] ? `<pre>${esc(i[f].slice(0, 200))}${i[f].length > 200 ? '…' : ''}</pre>${i[f + '_len'] > i[f].length ? `<span class="bad">잘림: 원문 ${i[f + '_len']}자 중 ${i[f].length}자 저장</span>` : `<span class="sub">${i[f].length}자</span>`}` : '-'}</td>`).join('') + '</tr>').join('') + '</table>'; };
-$('#clear').onclick = () => { sessionStorage.removeItem(KEY); $('#res').textContent = '저장값을 모두 지웠습니다.'; $('#out').textContent = '아직 조회하지 않았습니다.'; };
+$('#clear').onclick = () => { mem = null; try { sessionStorage.removeItem(KEY); } catch { /* 없음 */ } $('#res').textContent = '저장값을 모두 지웠습니다.'; $('#out').textContent = '아직 조회하지 않았습니다.'; };
 $('#fill').onclick = () => { const now = Date.now(), ts = ms => new Date(now - ms + 9 * 36e5).toISOString().slice(0, 19) + '+09:00', d = n => shift(kday(now), -n), rg = { from: d(13), to: d(0), verified: true };
   $('#in').value = JSON.stringify({ version: 1, run_at: ts(6e4), sections: [
     { channel: 'naverpay', kind: 'inquiry', status: 'ok', complete: true, total: 2, range: rg, answered_range: rg, items: [
