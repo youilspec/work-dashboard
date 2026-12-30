@@ -53,8 +53,10 @@ Deno.test('주문은 100건씩 끝까지 가져오고, 요청 제한에 걸리�
 });
 Deno.test('주문 한 건을 표의 줄로 바꾼다', () => {
   const { order: o, items } = mapOrder(order(31), now);
-  assertEquals(o, { order_id: '20261230-0000031', order_date: '2026-12-30T05:22:00.000Z', payment_date: '2026-12-30T05:23:00.000Z', paid: true, canceled: false, payment_amount: 42800, buyer_name: '홍길동', depositor: '홍길동', pay_method: '카드', place_id: 'NCHECKOUT', place_name: '네이버페이', synced_at: now.toISOString() });
+  assertEquals(o, { order_id: '20261230-0000031', order_date: '2026-12-30T05:22:00.000Z', payment_date: '2026-12-30T05:23:00.000Z', paid: true, canceled: false, payment_amount: 42800, amount_due: null, buyer_name: '홍길동', depositor: '홍길동', pay_method: '카드', place_id: 'NCHECKOUT', place_name: '네이버페이', synced_at: now.toISOString() });
   assertEquals(items, [{ item_code: '20261230-0000031-01', order_id: '20261230-0000031', product_code: 'P0000BA', sku: '19124', product_name: '노엘 숄더백', option_value: '색상=와인', quantity: 1, price: 42800, status: 'N10', status_text: '상품준비중', carrier: '', tracking_no: '', claim_reason: '' }]);
+  const due = (v: unknown) => mapOrder({ order_id: 1, payment_amount: '0.00', actual_order_amount: { total_amount_due: v } }, now).order.amount_due;
+  assertEquals([due('37000.00'), due('0.00'), due(null), due('?')], [37000, 0, null, null]);
   const bare = mapOrder({ order_id: 1, items: [{ order_item_code: 'x' }] }, now);
   assertEquals([bare.order.paid, bare.order.payment_amount, bare.order.payment_date, bare.items[0].quantity, bare.items[0].price], [false, 0, null, 1, 0]);
 });

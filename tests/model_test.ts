@@ -30,11 +30,13 @@ Deno.test('주문 상품을 재고에 잇는다: 자체코드, 바코드, 상품
 Deno.test('발송지연, 입금확인, 취소·반품, 매출, 추가주문', () => {
   const m = M.build({ now, stock: [{ code: '19127', barcode: '', name: '노엘 숄더백 블랙', qty: 1 }], incoming: [{ id: 7, code: '19127', name: '노엘 숄더백 블랙', qty: 5, eta: '2027-01-02', step: 3 }], orders: [
     o('late', '2026-12-24T03:00:00Z', 'N20'), o('new', '2026-12-30T03:00:00Z', 'N10', { place_id: 'NCHECKOUT' }),
-    o('dep', '2026-12-29T03:00:00Z', 'N00', { depositor: '김영희' }), o('ret', '2026-12-28T03:00:00Z', 'R30', {}, { claim_reason: '변심' }),
+    o('dep', '2026-12-29T03:00:00Z', 'N00', { depositor: '김영희', payment_amount: 0, amount_due: 37000 }), o('ret', '2026-12-28T03:00:00Z', 'R30', {}, { claim_reason: '변심' }),
     o('can', '2026-12-28T04:00:00Z', 'C40'), o('old', '2026-12-10T03:00:00Z', 'N40'), o('gone', '2026-12-30T02:00:00Z', 'N10', { canceled: true })] });
   const late = m.O.filter((r: { late: number }) => r.late);
   assertEquals(late.map((r: { oid: string; late: number }) => [r.oid, r.late]), [['late', 4]]);
-  assertEquals(m.D.map((d: { id: string; dep: string; amt: number }) => [d.id, d.dep, d.amt]), [['dep', '김영희', 42800]]);
+  assertEquals(m.D.map((d: { id: string; dep: string; amt: number | null; got: number }) => [d.id, d.dep, d.amt, d.got]), [['dep', '김영희', 37000, 0]]);
+  // 구매금액을 아직 받지 못한 주문은 0원이 아니라 비워 둔다
+  assertEquals(M.build({ now, orders: [o('x', '2026-12-29T03:00:00Z', 'N00', { payment_amount: 0 })] }).D[0].amt, null);
   assertEquals(m.C.map((c: { oid: string; next: string; act: boolean }) => [c.oid, c.next, c.act]), [['ret', '수거 대기', false]]);
   const today = m.days[29];
   assertEquals([today.k, today.w, today.t, today.by['네이버'], m.paidToday], ['2026-12-30', '수', 42800, 42800, 1]);
