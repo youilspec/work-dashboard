@@ -48,12 +48,16 @@ language sql immutable set search_path = public as $$
     '\s+', ' ', 'g')), n), '')
 $$;
 
+-- 문의 조회 기간의 첫날: 실행 시각의 한국 날짜와 그 앞의 13일, 양 끝 포함 달력 날짜 14개(최근 2주)입니다.
+create or replace function channel_first_day(p_run timestamptz) returns date
+language sql immutable set search_path = public as $$ select (p_run at time zone 'Asia/Seoul')::date - 13 $$;
+
 -- 한 구역(채널 + 종류)을 처리합니다. ingest_channels 안에서만 부릅니다.
 create or replace function channel_ingest_section(s jsonb, p_run timestamptz) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   ch text := s ->> 'channel'; kd text := s ->> 'kind'; st text := s ->> 'status';
-  prev_ran timestamptz; today date := (p_run at time zone 'Asia/Seoul')::date; first_day date := today - 29;
+  prev_ran timestamptz; today date := (p_run at time zone 'Asia/Seoul')::date; first_day date := channel_first_day(p_run);
   bad text; n int; msg text;
 begin
   select ran_at into prev_ran from channel_state where channel = ch and kind = kd;
@@ -80,7 +84,7 @@ begin
       raise exception '관리자 화면에 표시된 건수(total)와 읽어 온 건수(%건)가 다릅니다.', n; end if;
     if kd = 'inquiry' then
       if s #>> '{range,from}' is distinct from first_day::text or s #>> '{range,to}' is distinct from today::text then
-        raise exception '문의 조회 기간은 %부터 %까지(오늘과 이전 29일)여야 합니다.', first_day, today; end if;
+        raise exception '문의 조회 기간은 %부터 %까지(오늘과 이전 13일, 최근 2주)여야 합니다.', first_day, today; end if;
     elsif s ? 'range' then raise exception '발송지연은 현재 목록 전체를 받으므로 range를 넣지 않습니다.';
     end if;
 
@@ -172,7 +176,7 @@ begin
   left join channel_state t on t.channel = c.c and t.kind = k.k order by 1, 2 desc;
 end $$;
 
-revoke all on function ingest_channels(jsonb), channel_status(), channel_ingest_section(jsonb, timestamptz), channel_clean(text, int) from public, anon, authenticated;
+revoke all on function ingest_channels(jsonb), channel_status(), channel_ingest_section(jsonb, timestamptz), channel_clean(text, int), channel_first_day(timestamptz) from public, anon, authenticated;
 grant execute on function ingest_channels(jsonb), channel_status() to authenticated;
 revoke all on channel_items, channel_state from anon, authenticated;
 grant select on channel_items to authenticated;

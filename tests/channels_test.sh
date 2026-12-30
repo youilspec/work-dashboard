@@ -30,7 +30,7 @@ create function tt.q(id text, h numeric, x jsonb default '{}') returns jsonb lan
 create function tt.d(id text, h numeric, x jsonb default '{}') returns jsonb language sql as $$ select jsonb_build_object('id', id, 'product', '루나 하프문백 블랙', 'status', 'delayed', 'opened_at', tt.ts(h), 'due_on', tt.day(1)) || x $$;
 create function tt.sec(ch text, kd text, items jsonb, x jsonb default '{}') returns jsonb language sql as $$
   select jsonb_build_object('channel', ch, 'kind', kd, 'status', 'ok', 'complete', true, 'total', jsonb_array_length(items), 'items', items)
-    || case when kd = 'inquiry' then jsonb_build_object('range', jsonb_build_object('from', tt.day(29), 'to', tt.day(0))) else '{}' end || x $$;
+    || case when kd = 'inquiry' then jsonb_build_object('range', jsonb_build_object('from', tt.day(13), 'to', tt.day(0))) else '{}' end || x $$;
 create function tt.pay(secs jsonb, ago numeric default 0) returns jsonb language sql as $$ select jsonb_build_object('version', 1, 'run_at', tt.ts(ago), 'sections', secs) $$;
 create function tt.snap() returns text language sql as $$ select coalesce(string_agg(left(channel, 1) || left(kind, 1) || tail || ':' || status, ',' order by channel, kind, tail), '') from channel_items $$;
 create function tt.st(ch text, kd text) returns text language sql security definer as $$ select code || '/' || coalesce(count::text, '-') || '/' || (last_ok_at is not null) from channel_state where channel = ch and kind = kd $$;
@@ -81,13 +81,19 @@ rej "발송지연 구역에 문의 상태가 섞이면 받지 않는다"    "$(B
 rej "501건은 받지 않는다"                               "$(B "(select jsonb_agg(tt.d('A-' || g, 3)) from generate_series(1000, 1500) g)" "" 0.009)"
 t "거절된 뒤 상태는 invalid이고 마지막 성공 건수는 남는다" "$(m "select tt.st('naverpay','delay')")" "invalid/1/true"
 C() { echo "tt.pay(jsonb_build_array(tt.sec('talkcheckout','inquiry', $1 ${2:+, $2})), ${3:-0.05})"; }
-t "문의 기간이 오늘과 이전 29일이 아니면 받지 않는다"   "$(ing "$(C "'[]'" "jsonb_build_object('range', jsonb_build_object('from', tt.day(30), 'to', tt.day(0)))")")" "talkcheckout/inquiry=rejected"
-t "30일 범위 밖(31일 전)의 문의는 받지 않는다"          "$(ing "$(C "jsonb_build_array(tt.q('K-0001', 24 * 31))" "" 0.04)")" "talkcheckout/inquiry=rejected"
-t "경계: 30일째 날 0시의 문의는 받고, 그 전날 23:59:59는 받지 않는다" "$(ing "$(C "jsonb_build_array(tt.q('K-0001', 0, jsonb_build_object('opened_at', tt.day(29) || 'T00:00:00+09:00')))" "" 0.036)") $(ing "$(C "jsonb_build_array(tt.q('K-0001', 0, jsonb_build_object('opened_at', tt.day(30) || 'T23:59:59+09:00')))" "" 0.034)")" "talkcheckout/inquiry=replaced talkcheckout/inquiry=rejected"
+t "문의 기간이 오늘과 이전 13일이 아니면 받지 않는다 (14일 전부터)" "$(ing "$(C "'[]'" "jsonb_build_object('range', jsonb_build_object('from', tt.day(14), 'to', tt.day(0)))")")" "talkcheckout/inquiry=rejected"
+t "2주 범위 밖(15일 전)의 문의가 섞여 오면 조용히 버리지 않고 받지 않는다"          "$(ing "$(C "jsonb_build_array(tt.q('K-0001', 24 * 15))" "" 0.04)")" "talkcheckout/inquiry=rejected"
+t "경계: 14일째 날 0시의 문의는 받고, 그 전날 23:59:59는 받지 않는다" "$(ing "$(C "jsonb_build_array(tt.q('K-0001', 0, jsonb_build_object('opened_at', tt.day(13) || 'T00:00:00+09:00')))" "" 0.036)") $(ing "$(C "jsonb_build_array(tt.q('K-0001', 0, jsonb_build_object('opened_at', tt.day(14) || 'T23:59:59+09:00')))" "" 0.034)")" "talkcheckout/inquiry=replaced talkcheckout/inquiry=rejected"
 t "답변 완료인데 답변 시각이 없으면 받지 않는다"        "$(ing "$(C "jsonb_build_array(tt.q('K-0001', 3, '{\"status\":\"answered\"}'))" "" 0.03)")" "talkcheckout/inquiry=rejected"
 t "거절돼도 이전에 성공한 목록은 지워지지 않고 상태만 바뀐다" "$(m "select tt.st('talkcheckout','inquiry')")" "invalid/1/true"
 t "한 구역이 거절돼도 다른 구역은 정상 반영된다" "$(ing "tt.pay(jsonb_build_array(tt.sec('talkcheckout','inquiry', jsonb_build_array(tt.q('K-0009', 2))), tt.sec('naverpay','delay', jsonb_build_array(tt.d('A-1001', 3)), '{\"total\":9}')), 0.008)") $(m "select tt.snap()")" "talkcheckout/inquiry=replaced naverpay/delay=rejected nd5671:delayed,ni0001:waiting,ni0002:answered,ti0009:waiting"
 
+t "예전 기간(이전 29일)으로 읽은 결과는 받지 않는다" "$(ing "$(C "'[]'" "jsonb_build_object('range', jsonb_build_object('from', tt.day(29), 'to', tt.day(0)))" 0.006)")" "talkcheckout/inquiry=rejected"
+F() { psql "${P[@]}" -qAt -c "select string_agg(channel_first_day(x::timestamptz)::text, ' ') from unnest(array[$1]) x"; }
+t "기간 첫날: 오늘 포함 14개 날짜 (12.30이면 12.17)"   "$(F "'2026-12-30T12:00:00+09:00'")" "2026-12-17"
+t "자정 경계: 한국 시각 자정 직전과 직후에 하루씩 옮겨 간다" "$(F "'2026-12-29T14:59:59Z','2026-12-29T15:00:00Z','2026-12-30T14:59:59Z','2026-12-30T15:00:00Z'")" "2026-12-16 2026-12-17 2026-12-17 2026-12-18"
+t "월말과 연말: 1.1, 1.13, 1.14, 3.1(평년)"            "$(F "'2027-01-01T12:00:00+09:00','2027-01-13T12:00:00+09:00','2027-01-14T12:00:00+09:00','2027-03-01T12:00:00+09:00'")" "2026-12-19 2026-12-31 2027-01-01 2027-02-16"
+t "윤년: 2028년 2.29, 3.1, 3.13, 3.14"                 "$(F "'2028-02-29T12:00:00+09:00','2028-03-01T12:00:00+09:00','2028-03-13T12:00:00+09:00','2028-03-14T12:00:00+09:00'")" "2028-02-16 2028-02-17 2028-02-29 2028-03-01"
 echo "[순서, 형식, 동시 실행]"
 t "더 오래된 실행 결과는 넣지 않는다"         "$(ing "tt.pay(jsonb_build_array(tt.sec('talkcheckout','inquiry','[]')), 0.5)") $(m "select tt.snap() ~ 'ti0009'")" "talkcheckout/inquiry=skipped t"
 t "한 시간보다 오래된 결과는 통째로 거절"     "$(m "select ingest_channels(tt.pay(jsonb_build_array(tt.sec('talkcheckout','inquiry','[]')), 2))")" "*run_at*"
