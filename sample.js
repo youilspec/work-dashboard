@@ -29,14 +29,23 @@ window.DASH_SAMPLE = function (now) {
     { id: 2, code: '19130', name: '루나 하프문백 레오파드', qty: 20, eta: eta(7), step: 2, note: '이우 창고 도착, 출고 신청 필요' },
     { id: 3, code: '19124', name: '노엘 숄더백 와인', qty: 30, eta: eta(10), step: 1, note: '판매자 발송 대기' },
     { id: 4, code: '19128', name: '루나 하프문백 블랙', qty: 20, eta: eta(1), step: 4, note: '국내 택배 이동 중' }];
-  const Q = [{ id: 'q1', ch: '네이버', kind: '배송', who: '조*연', txt: '주문한 지 일주일인데 아직 배송준비중이에요. 언제 출발하나요?', age: '6시간', hot: 1 },
-    { id: 'q2', ch: '카카오', kind: '배송', who: '신*혜', txt: '선물이라 이번 주 안에 받아야 하는데 가능할까요?', age: '4시간', hot: 1 },
-    { id: 'q3', ch: '네이버', kind: '상품', who: '비공개', txt: '노엘 숄더백에 아이패드 11인치 들어가나요?', age: '3시간' },
-    { id: 'q4', ch: '카카오', kind: '교환', who: '강*은', txt: '와인 말고 그레이로 바꾸고 싶어요. 이미 출발했나요?', age: '2시간' },
-    { id: 'q5', ch: '네이버', kind: '상품', who: '비공개', txt: '루나 하프문백 끈 길이 조절되나요?', age: '40분' }];
+  // 채널 관리자 화면에서 받아 오는 값의 예시. 이름, 연락처, 문의 내용은 받지 않으므로 예시에도 없습니다.
+  const fi = (channel, kind, n, x) => ({ channel, kind, ext_key: `${channel}${kind}${n}`.padEnd(24, '0'), tail: String(4100 + n * 37), status: kind === 'delay' ? 'delayed' : 'waiting', ...x });
+  const feed = { items: [
+    fi('naverpay', 'inquiry', 1, { category: '배송', product: '노엘 숄더백 블랙', title: '배송 일정 문의', opened_at: ago(1, 6) }),
+    fi('talkcheckout', 'inquiry', 2, { category: '배송', product: '노엘 숄더백 블랙', opened_at: ago(0, 4) }),
+    fi('naverpay', 'inquiry', 3, { category: '상품', product: '노엘 숄더백 와인', title: '수납 크기 문의', opened_at: ago(0, 3) }),
+    fi('talkcheckout', 'inquiry', 4, { category: '교환', product: '노엘 숄더백 와인', opened_at: ago(0, 2) }),
+    fi('naverpay', 'inquiry', 5, { category: '상품', product: '루나 하프문백 브라운', title: '끈 길이 문의', opened_at: ago(0, .7) }),
+    fi('naverpay', 'inquiry', 6, { category: '배송', product: '루나 하프문백 블랙', status: 'answered', opened_at: ago(2, 3), closed_at: ago(1, 20) }),
+    fi('naverpay', 'delay', 7, { product: '노엘 숄더백 블랙', opened_at: ago(7, 1), due_on: ago(3).slice(0, 10) }),
+    fi('talkcheckout', 'delay', 8, { product: '노엘 숄더백 블랙', opened_at: ago(7, 4), due_on: ago(3).slice(0, 10) })],
+    texts: { [fi('naverpay', 'inquiry', 1).ext_key]: { body: '예시 문의 본문입니다. 주문한 지 일주일인데 언제 출발하나요?', answer: null }, [fi('naverpay', 'inquiry', 6).ext_key]: { body: '예시 문의 본문입니다.', answer: '예시 답변입니다. 오늘 출고 예정입니다.' } },
+    states: [{ channel: 'naverpay', kind: 'inquiry', state: 'ok', count: 4, range_from: ago(13).slice(0, 10), range_to: ago(0).slice(0, 10), answered_from: ago(13).slice(0, 10), answered_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'naverpay', kind: 'delay', state: 'ok', count: 1, verified: false, ran_at: ago(0, .2), last_ok_at: ago(0, .2) },
+      { channel: 'talkcheckout', kind: 'inquiry', state: 'ok', count: 2, range_from: ago(14).slice(0, 10), range_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'talkcheckout', kind: 'delay', state: 'reauth', count: 1, ran_at: ago(0, .2), last_ok_at: ago(0, 5), message: '추가 인증 화면이 나와 읽지 못함' }] };
   const Msg = [{ id: 'm1', ch: '카카오톡', who: '물류 담당', sum: '내일은 오후 2시에 출고 마감. 급한 건은 오전에 전달', todo: '급한 주문 오전 전달', at: '14:05' },
     { id: 'm2', ch: '메일', who: '카드사 정산팀', sum: '이번 주 정산서 발송. 다음 주 월요일 입금 예정', todo: '', at: '11:20' },
     { id: 'm3', ch: '카카오톡', who: '촬영 스튜디오', sum: '다음 주 촬영 날짜를 골라 달라는 요청', todo: '날짜 회신', at: '10:48' },
     { id: 'm4', ch: '메일', who: '중국 공급처', sum: '노엘 블랙 추가 생산은 열흘 뒤부터 가능', todo: '추가 수량 결정', at: '09:12' }];
-  return { raw: { now, orders, stock, incoming }, Q, Msg };
+  return { raw: { now, orders, stock, incoming }, feed, Msg };
 };

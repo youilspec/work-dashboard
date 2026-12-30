@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>채널 수신 시험 양식 (가짜 데이터 전용)</title>
+<style>
+body{font:15px/1.6 system-ui,"Malgun Gothic",sans-serif;color:#161616;max-width:880px;margin:0 auto;padding:24px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
+.warn{border:1px solid #c8321e;color:#c8321e;padding:10px 12px;border-radius:6px;font-weight:600}
+textarea{width:100%;min-height:180px;font:13px/1.5 ui-monospace,Consolas,monospace;padding:10px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box}
+button{font:inherit;padding:8px 14px;border:1px solid #bbb;border-radius:6px;background:#fff;cursor:pointer;margin:8px 8px 0 0}button.main{background:#161616;color:#fff;border-color:#161616}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e4e4e0;vertical-align:top}th{color:#666;font-weight:500}
+.sub{color:#666;font-size:13px}.bad{color:#c8321e;font-weight:600}pre{white-space:pre-wrap;margin:0}
+</style></head><body>
+<h1>채널 수신 시험 양식</h1>
+<p class="warn">가짜 데이터 전용입니다. 이 페이지는 대시보드, 데이터베이스, 인터넷 어디에도 연결되지 않습니다. 번호가 FAKE로 시작하지 않는 항목은 받지 않으니 실제 고객 값은 넣지 마세요.</p>
+<p class="sub">용도: 브라우저 자동 조작이 형식에 맞는 글을 입력 칸에 넣고, 제출하고, 저장된 값을 다시 조회하는 절차를 운영과 분리해 연습합니다. 저장은 이 탭 안에만 되고 탭을 닫으면 사라집니다. 검사 규칙은 운영용 수신 함수(0003_channels.sql)를 옮겨 적은 것이라, 최종 판정은 수신 함수가 합니다.</p>
+<h2>1. 입력</h2>
+<textarea id="in" aria-label="수집 결과" placeholder='{"version":1,"run_at":"…","sections":[…]}'></textarea>
+<div><button id="fill">가짜 예시 채우기</button><button id="send" class="main">제출</button><button id="clear">저장값 모두 지우기</button></div>
+<h2>2. 제출 결과</h2><div id="res" role="status" class="sub">아직 제출하지 않았습니다.</div>
+<h2>3. 저장값 다시 조회</h2><div><button id="show">다시 조회</button></div><div id="out" class="sub">아직 조회하지 않았습니다.</div>
+<script>
+'use strict';
+const KEY = 'feed-test-store', $ = s => document.querySelector(s), DAY = 864e5;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let mem = null; // 탭 저장소를 쓸 수 없는 환경에서는 페이지가 열려 있는 동안만 기억합니다
+const load = () => { try { return JSON.parse(sessionStorage.getItem(KEY) ?? mem) || { items: {}, state: {} }; } catch { try { return JSON.parse(mem) || { items: {}, state: {} }; } catch { return { items: {}, state: {} }; } } };
+const save = s => { mem = JSON.stringify(s); try { sessionStorage.setItem(KEY, mem); } catch { /* 메모리에만 둠 */ } };
+const kday = d => new Date(+new Date(d) + 9 * 36e5).toISOString().slice(0, 10), shift = (k, n) => new Date(+new Date(k + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+const TS = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/, DT = /^\d{4}-\d\d-\d\d$/, CAP = 10000;
+const mask = (t, keepNl) => { let s = String(t ?? '').replace(/\r/g, ''); s = keepNl ? s.replace(/[\x01-\x09\x0b-\x1f\x7f]+/g, ' ') : s.replace(/[\x00-\x1f\x7f]+/g, ' ');
+  s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[가림]').replace(/\d{9,}/g, '[가림]').replace(/0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}/g, '[가림]'); return (keepNl ? s.replace(/\n{3,}/g, '\n\n') : s.replace(/\s+/g, ' ')).trim(); };
+const only = (o, keys) => Object.keys(o).filter(k => !keys.includes(k));
+const E = m => { throw new Error(m); };
+
+function section(s, run, store) {
+  const ch = s.channel, kd = s.kind, id = ch + ':' + kd, prev = store.state[id], today = kday(run), st = store.state;
+  if (prev && +new Date(prev.ran_at) >= +run) return { channel: ch, kind: kd, result: 'skipped', message: '더 새로운 실행 결과가 이미 있어 넣지 않았습니다.' };
+  if (['reauth', 'error', 'partial'].includes(s.status)) { st[id] = { ...(prev || {}), code: s.status, message: mask(s.message).slice(0, 200), ran_at: run.toISOString() }; return { channel: ch, kind: kd, result: 'kept', message: s.status }; }
+  try {
+    const bad = only(s, ['channel', 'kind', 'status', 'message', 'range', 'answered_range', 'filter_verified', 'total', 'complete', 'items']); if (bad.length) E('구역에 받지 않는 항목이 있습니다: ' + bad.join(', '));
+    if (s.status !== 'ok') E('status는 ok, reauth, error, partial 중 하나여야 합니다.');
+    if (s.complete !== true) E('끝까지 읽었다는 표시(complete: true)가 없습니다.');
+    if (!Array.isArray(s.items)) E('items가 목록이 아닙니다.');
+    if (s.items.length > 500) E('한 구역은 500건까지 받습니다.');
+    if (typeof s.total !== 'number' || s.total !== s.items.length) E(`관리자 화면에 표시된 건수(total)와 읽어 온 건수(${s.items.length}건)가 다릅니다.`);
+    const rng = (r, name) => { if (!r || !DT.test(r.from || '') || !DT.test(r.to || '')) E(name + ' 조회 기간이 날짜가 아닙니다.'); if (r.verified !== true) E(name + ' 조회의 날짜 칸 실제 값을 확인했다는 표시(verified)가 없습니다. 기간 문구만으로는 받지 않습니다.');
+      if (r.to < shift(today, -1) || r.to > today || r.from < shift(today, -15) || r.from > shift(today, -11)) E(`${name} 조회 기간이 약 2주가 아닙니다. 시작일은 ${shift(today, -15)}부터 ${shift(today, -11)} 사이, 끝일은 ${shift(today, -1)} 또는 ${today}여야 합니다. (받은 값 ${r.from}부터 ${r.to})`); return r; };
+    let r = null, a = null, fv = null;
+    if (kd === 'inquiry') { r = rng(s.range, '문의'); if ('answered_range' in s) a = rng(s.answered_range, '답변 완료'); else if (s.items.some(i => i && i.status === 'answered')) E('답변 완료 건이 있는데 그 조회 기간(answered_range)이 없습니다.'); if ('filter_verified' in s) E('문의 구역에는 filter_verified를 넣지 않습니다.'); }
+    else { if ('range' in s || 'answered_range' in s) E('발송지연은 현재 목록 전체를 받으므로 range를 넣지 않습니다.'); if (typeof s.filter_verified !== 'boolean') E('발송지연 구역에는 지연 필터를 확인했는지(filter_verified: true 또는 false)를 꼭 적습니다.'); fv = s.filter_verified; }
+    const okKeys = ['id', 'category', 'product', 'title', 'status', 'opened_at', 'closed_at', 'due_on', ...(kd === 'inquiry' ? ['body', 'answer'] : [])];
+    const extra = [...new Set(s.items.flatMap(i => i && typeof i === 'object' ? only(i, okKeys) : []))]; if (extra.length) E(`받지 않는 항목이 들어 있습니다: ${extra.join(', ')}. 이름, 아이디, 연락처, 주소는 보내지 않습니다.`);
+    const within = (t, f, to) => { const d = kday(t); return d >= shift(f, -1) && d <= shift(to, 1); };
+    s.items.forEach((i, n) => { const no = n + 1, F = () => E(`${no}번째 항목의 형식이 맞지 않습니다.`), D = () => E(`${no}번째 항목의 날짜가 받는 범위 밖입니다.`);
+      if (!i || typeof i !== 'object' || !/^[A-Za-z0-9_-]{4,64}$/.test(i.id || '') || !TS.test(i.opened_at || '')) F();
+      if (!/^FAKE/.test(i.id)) E(`${no}번째 항목의 번호가 FAKE로 시작하지 않습니다. 이 양식은 가짜 데이터만 받습니다.`);
+      if (i.closed_at != null && !TS.test(i.closed_at)) F(); if (i.due_on != null && !DT.test(i.due_on)) F();
+      if (kd === 'inquiry' ? !['waiting', 'answered'].includes(i.status) : i.status !== 'delayed') F();
+      if ((i.status === 'answered') !== (i.closed_at != null)) F();
+      if ((i.body != null && typeof i.body !== 'string') || (i.answer != null && typeof i.answer !== 'string') || (i.answer != null && i.status !== 'answered')) F();
+      if (kd === 'delay' ? !mask(i.product) : !(mask(i.category) || mask(i.product) || mask(i.title))) F();
+      const o = +new Date(i.opened_at), c = i.closed_at != null ? +new Date(i.closed_at) : null; if (isNaN(o) || (c != null && isNaN(c))) F();
+      if (o > +run + 3e5 || (c != null && (c < o || c > +run + 3e5))) D();
+      if (kd === 'inquiry' && i.status === 'waiting' && !within(i.opened_at, r.from, r.to)) D();
+      if (kd === 'inquiry' && i.status === 'answered' && !within(i.opened_at, a.from, a.to) && !within(i.closed_at, a.from, a.to)) D();
+      if (kd === 'delay' && o < +run - 90 * DAY) D(); });
+    if (new Set(s.items.map(i => i.id)).size !== s.items.length) E('같은 번호가 두 번 들어 있습니다. 임의로 합치지 않고 받지 않습니다.');
+    // 여기부터 저장. 목록에서 빠진 글은 지우지 않고 "목록에 없음"으로만 바꿉니다.
+    const seen = new Set(s.items.map(i => id + ':' + i.id));
+    for (const k in store.items) if (k.startsWith(id + ':') && !seen.has(k)) store.items[k].present = false;
+    for (const i of s.items) { const k = id + ':' + i.id, old = store.items[k] || {}, cut = v => { if (v == null) return [null, null]; const m = mask(v, 1); return m ? [m.slice(0, CAP), m.length] : [null, null]; };
+      const [body, bl] = cut(i.body), [ans, al] = cut(i.answer);
+      store.items[k] = { channel: ch, kind: kd, tail: i.id.slice(-4), category: mask(i.category).slice(0, 20), product: mask(i.product).slice(0, 80), title: mask(i.title).slice(0, 80), status: i.status, opened_at: i.opened_at, due_on: i.due_on ?? null, closed_at: i.closed_at ?? null, present: true,
+        body: body ?? old.body ?? null, body_len: body != null ? bl : old.body_len ?? null, answer: ans ?? old.answer ?? null, answer_len: ans != null ? al : old.answer_len ?? null }; }
+    st[id] = { code: 'ok', message: '', count: s.items.length, ran_at: run.toISOString(), last_ok_at: run.toISOString(), range: r, answered_range: a, verified: fv };
+    return { channel: ch, kind: kd, result: 'replaced', count: s.items.length };
+  } catch (err) { st[id] = { ...(prev || {}), code: 'invalid', message: String(err.message).slice(0, 200), ran_at: run.toISOString() }; return { channel: ch, kind: kd, result: 'rejected', message: err.message }; }
+}
+function ingest(text) {
+  let p; try { p = JSON.parse(text); } catch { E('형식 오류: JSON이 아닙니다.'); }
+  if (!p || typeof p !== 'object' || Array.isArray(p)) E('형식 오류: 맨 바깥은 객체여야 합니다.');
+  const bad = only(p, ['version', 'run_at', 'sections']); if (bad.length) E('형식 오류: 받지 않는 항목 ' + bad.join(', '));
+  if (p.version !== 1) E('형식 오류: version은 1이어야 합니다.'); if (!TS.test(p.run_at || '')) E('형식 오류: run_at은 시간대가 붙은 시각이어야 합니다.');
+  const run = new Date(p.run_at), now = Date.now(); if (+run > now + 3e5 || +run < now - 36e5) E('형식 오류: run_at이 지금과 너무 다릅니다. 한 시간 안에 읽은 결과만 받습니다.');
+  if (!Array.isArray(p.sections) || p.sections.length < 1 || p.sections.length > 4) E('형식 오류: sections는 1개에서 4개여야 합니다.');
+  if (p.sections.some(x => !x || !['naverpay', 'talkcheckout'].includes(x.channel) || !['inquiry', 'delay'].includes(x.kind))) E('형식 오류: channel은 naverpay 또는 talkcheckout, kind는 inquiry 또는 delay여야 합니다.');
+  if (new Set(p.sections.map(x => x.channel + ':' + x.kind)).size !== p.sections.length) E('형식 오류: 같은 채널과 종류가 두 번 들어 있습니다.');
+  const store = load(), out = p.sections.map(s => section(s, run, store)); save(store); return out;
+}
+const RT = { replaced: '반영', kept: '기존 목록 유지', rejected: '받지 않음', skipped: '건너뜀' };
+$('#send').onclick = () => { try { const out = ingest($('#in').value); $('#res').innerHTML = '<table><tr><th>채널</th><th>종류</th><th>결과</th><th>내용</th></tr>' + out.map(x => `<tr data-result="${x.result}"><td>${esc(x.channel)}</td><td>${esc(x.kind)}</td><td class="${x.result === 'replaced' ? '' : 'bad'}">${RT[x.result]}</td><td>${x.count != null ? x.count + '건' : esc(x.message)}</td></tr>`).join('') + '</table>'; }
+  catch (err) { $('#res').innerHTML = `<p class="bad" data-result="error">${esc(err.message)}</p>`; } };
+$('#show').onclick = () => { const s = load(), items = Object.values(s.items), st = Object.entries(s.state);
+  $('#out').innerHTML = `<p>조회 시각 ${new Date().toLocaleString('ko-KR')}, 상태 ${st.length}칸, 항목 ${items.length}건</p>` +
+    '<table><tr><th>칸</th><th>상태</th><th>건수</th><th>조회 기간</th><th>답변 완료 기간</th><th>지연 필터</th><th>사유</th></tr>' + (st.map(([k, v]) => `<tr data-state="${k}=${v.code}"><td>${esc(k)}</td><td>${esc(v.code)}</td><td>${v.count ?? '-'}</td><td>${v.range ? esc(v.range.from + '~' + v.range.to) : '-'}</td><td>${v.answered_range ? esc(v.answered_range.from + '~' + v.answered_range.to) : '-'}</td><td>${v.verified == null ? '-' : v.verified ? '확인됨' : '미검증'}</td><td>${esc(v.message)}</td></tr>`).join('') || '<tr><td colspan="7">받은 적 없음 (0건이 아니라 미연결)</td></tr>') + '</table>' +
+    '<table><tr><th>채널</th><th>종류</th><th>끝번호</th><th>상태</th><th>목록</th><th>상품, 제목</th><th>본문</th><th>답변</th></tr>' + items.map(i => `<tr data-item="${i.channel}:${i.kind}:${i.tail}"><td>${i.channel}</td><td>${i.kind}</td><td>${esc(i.tail)}</td><td>${i.status}</td><td>${i.present ? '있음' : '없음'}</td><td>${esc([i.product, i.title].filter(Boolean).join(' / '))}</td>` +
+      ['body', 'answer'].map(f => `<td>${i[f] ? `<pre>${esc(i[f].slice(0, 200))}${i[f].length > 200 ? '…' : ''}</pre>${i[f + '_len'] > i[f].length ? `<span class="bad">잘림: 원문 ${i[f + '_len']}자 중 ${i[f].length}자 저장</span>` : `<span class="sub">${i[f].length}자</span>`}` : '-'}</td>`).join('') + '</tr>').join('') + '</table>'; };
+$('#clear').onclick = () => { mem = null; try { sessionStorage.removeItem(KEY); } catch { /* 없음 */ } $('#res').textContent = '저장값을 모두 지웠습니다.'; $('#out').textContent = '아직 조회하지 않았습니다.'; };
+$('#fill').onclick = () => { const now = Date.now(), ts = ms => new Date(now - ms + 9 * 36e5).toISOString().slice(0, 19) + '+09:00', d = n => shift(kday(now), -n), rg = { from: d(13), to: d(0), verified: true };
+  $('#in').value = JSON.stringify({ version: 1, run_at: ts(6e4), sections: [
+    { channel: 'naverpay', kind: 'inquiry', status: 'ok', complete: true, total: 2, range: rg, answered_range: rg, items: [
+      { id: 'FAKE-NQ-0001', category: '배송', product: '예시 숄더백 블랙', title: '배송 일정 문의', status: 'waiting', opened_at: ts(30 * 36e5), body: '가짜 문의 본문입니다.\n언제 출발하나요?' },
+      { id: 'FAKE-NQ-0002', category: '교환', product: '예시 하프문백', status: 'answered', opened_at: ts(50 * 36e5), closed_at: ts(40 * 36e5), body: '가짜 문의 본문 둘', answer: '가짜 답변입니다.' }] },
+    { channel: 'naverpay', kind: 'delay', status: 'ok', complete: true, total: 1, filter_verified: false, items: [{ id: 'FAKE-ORDER-0001', product: '예시 숄더백 블랙', status: 'delayed', opened_at: ts(6 * DAY), due_on: d(2) }] },
+    { channel: 'talkcheckout', kind: 'inquiry', status: 'ok', complete: true, total: 0, range: rg, answered_range: rg, items: [] },
+    { channel: 'talkcheckout', kind: 'delay', status: 'reauth', message: '추가 인증 화면이 나와 읽지 못함' }] }, null, 1); };
+</script></body></html>

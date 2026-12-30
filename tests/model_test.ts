@@ -87,3 +87,44 @@ Deno.test('최근 30일 문의를 제목 없이 표시하고 답변 완료와 �
   assertEquals(list.filter((q:{status:string})=>q.status==='N').length,1);
   assertEquals(JSON.stringify(list).includes('SENSITIVE'),false);
 });
+
+// ---- 네이버페이센터, 톡체크아웃 수신 결과
+const fi = (channel: string, kind: string, n: number, x: Record<string, unknown> = {}) => ({ channel, kind, ext_key: `${channel}${kind}${n}`.padEnd(24, '0'), tail: '000' + n, status: kind === 'delay' ? 'delayed' : 'waiting', product: '가방', opened_at: '2026-12-30T01:00:00Z', ...x });
+const fs = (channel: string, kind: string, state: string, x: Record<string, unknown> = {}) => ({ channel, kind, state, count: 0, ran_at: '2026-12-30T05:50:00Z', last_ok_at: state === 'ok' ? '2026-12-30T05:50:00Z' : null, message: '', ...x });
+Deno.test('받은 적 없는 채널은 0건이 아니라 미연결이다', () => {
+  const f = M.feed([], [], now);
+  assertEquals(Object.values(f.st).map((s: any) => [s.channel, s.kind, s.state, s.count, f.label(s, 0)]), [['naverpay', 'inquiry', 'never', null, '미연결'], ['naverpay', 'delay', 'never', null, '미연결'], ['talkcheckout', 'inquiry', 'never', null, '미연결'], ['talkcheckout', 'delay', 'never', null, '미연결']]);
+  assertEquals(f.rows, []);
+});
+Deno.test('연결된 채널의 0건과 미연결을 구분하고, 상태별 표현에 건수 기준 시각을 붙인다', () => {
+  const f = M.feed([fi('naverpay', 'inquiry', 1), fi('talkcheckout', 'delay', 2), fi('talkcheckout', 'inquiry', 3)],
+    [fs('naverpay', 'inquiry', 'ok', { count: 1 }), fs('naverpay', 'delay', 'ok'), fs('talkcheckout', 'delay', 'reauth', { last_ok_at: '2026-12-30T01:00:00Z', message: '추가 인증' }), fs('talkcheckout', 'inquiry', 'error')], now);
+  const L = (k: string, n: number) => f.label(f.st[k], n);
+  assertEquals([L('naverpay:inquiry', 1), L('naverpay:delay', 0), L('talkcheckout:delay', 1), L('talkcheckout:inquiry', 0)], ['1건', '0건', '재인증 필요 (12.30 10:00 기준 1건)', '수집 실패']);
+  assertEquals(L('naverpay:inquiry', 3).includes('전 기준'), false);
+  assertEquals(M.feed([], [fs('naverpay', 'inquiry', 'stale', { last_ok_at: '2026-12-30T03:00:00Z' })], now).label({ state: 'stale', okAt: '2026-12-30T03:00:00Z' }, 2), '2건 (3시간 전 기준)');
+  // 성공한 적 없는 칸(수집 실패)의 줄은 보여 주지 않고, 재인증 전 마지막으로 성공한 목록은 남긴다
+  assertEquals(f.rows.map((r: any) => [r.ch, r.kind, r.tail]), [['네이버', 'inquiry', '0001'], ['카카오', 'delay', '0002']]);
+  assertEquals([f.bad(f.st['naverpay:delay']), f.bad(f.st['talkcheckout:delay']), f.bad(f.st['talkcheckout:inquiry'])], [false, true, true]);
+});
+Deno.test('채널은 받은 값 그대로 나누고, 같은 상품과 제목이어도 합치지 않는다', () => {
+  const f = M.feed([fi('naverpay', 'inquiry', 1, { title: '같은 제목' }), fi('talkcheckout', 'inquiry', 1, { title: '같은 제목' }), fi('naverpay', 'inquiry', 2, { title: '같은 제목' }), fi('coupang', 'inquiry', 9)],
+    [fs('naverpay', 'inquiry', 'ok'), fs('talkcheckout', 'inquiry', 'ok')], now);
+  assertEquals(f.rows.length, 3);
+  assertEquals(new Set(f.rows.map((r: any) => r.id)).size, 3);
+  assertEquals(f.rows.map((r: any) => r.ch).sort(), ['네이버', '네이버', '카카오']);
+});
+Deno.test('실제 조회 기간은 따로 담기고 채널 이름을 덮어쓰지 않는다', () => {
+  const f = M.feed([], [fs('talkcheckout', 'inquiry', 'ok', { range_from: '2026-12-16', range_to: '2026-12-30' })], now);
+  assertEquals([f.st['talkcheckout:inquiry'].to, f.st['talkcheckout:inquiry'].rf, f.st['talkcheckout:inquiry'].rt, f.st['naverpay:inquiry'].rf], ['톡체크아웃 관리자', '2026-12-16', '2026-12-30', null]);
+});
+Deno.test('지연 필터를 확인하지 못한 발송지연은 0건이어도 0건이라고 하지 않는다', () => {
+  const f = M.feed([], [fs('naverpay', 'delay', 'ok', { verified: false }), fs('talkcheckout', 'delay', 'ok', { verified: true })], now);
+  assertEquals([f.label(f.st['naverpay:delay'], 0), f.label(f.st['naverpay:delay'], 2), f.label(f.st['talkcheckout:delay'], 0)], ['미확정, 필터 미검증', '2건, 필터 미검증', '0건']);
+  assertEquals([f.sure(f.st['naverpay:delay']), f.sure(f.st['talkcheckout:delay'])], [false, true]);
+});
+Deno.test('마지막 수집 목록에 없는 글은 지우지 않고 따로 표시한다', () => {
+  const f = M.feed([fi('naverpay', 'inquiry', 1), fi('naverpay', 'inquiry', 2, { present: false })], [fs('naverpay', 'inquiry', 'ok', { count: 1, answered_from: '2026-12-17', answered_to: '2026-12-30' })], now);
+  assertEquals(f.rows.map((r: any) => r.here), [true, false]);
+  assertEquals([f.st['naverpay:inquiry'].af, f.st['naverpay:inquiry'].at2], ['2026-12-17', '2026-12-30']);
+});
