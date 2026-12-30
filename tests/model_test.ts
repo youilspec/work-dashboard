@@ -82,3 +82,13 @@ Deno.test('실제 조회 기간은 따로 담기고 채널 이름을 덮어쓰�
   const f = M.feed([], [fs('talkcheckout', 'inquiry', 'ok', { range_from: '2026-12-16', range_to: '2026-12-30' })], now);
   assertEquals([f.st['talkcheckout:inquiry'].to, f.st['talkcheckout:inquiry'].rf, f.st['talkcheckout:inquiry'].rt, f.st['naverpay:inquiry'].rf], ['톡체크아웃 관리자', '2026-12-16', '2026-12-30', null]);
 });
+Deno.test('지연 필터를 확인하지 못한 발송지연은 0건이어도 0건이라고 하지 않는다', () => {
+  const f = M.feed([], [fs('naverpay', 'delay', 'ok', { verified: false }), fs('talkcheckout', 'delay', 'ok', { verified: true })], now);
+  assertEquals([f.label(f.st['naverpay:delay'], 0), f.label(f.st['naverpay:delay'], 2), f.label(f.st['talkcheckout:delay'], 0)], ['미확정, 필터 미검증', '2건, 필터 미검증', '0건']);
+  assertEquals([f.sure(f.st['naverpay:delay']), f.sure(f.st['talkcheckout:delay'])], [false, true]);
+});
+Deno.test('마지막 수집 목록에 없는 글은 지우지 않고 따로 표시한다', () => {
+  const f = M.feed([fi('naverpay', 'inquiry', 1), fi('naverpay', 'inquiry', 2, { present: false })], [fs('naverpay', 'inquiry', 'ok', { count: 1, answered_from: '2026-12-17', answered_to: '2026-12-30' })], now);
+  assertEquals(f.rows.map((r: any) => r.here), [true, false]);
+  assertEquals([f.st['naverpay:inquiry'].af, f.st['naverpay:inquiry'].at2], ['2026-12-17', '2026-12-30']);
+});

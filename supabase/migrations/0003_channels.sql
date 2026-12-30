@@ -32,24 +32,32 @@ create table if not exists channel_state (
   primary key (channel, kind)
 );
 
+alter table channel_items add column if not exists present boolean not null default true;  -- 마지막 성공 수집의 목록에 있었는가. 목록에서 빠져도 지우지 않고 false로만 바꿉니다.
+alter table channel_state add column if not exists answered_from date;  -- 답변 완료 건을 조회한 실제 시작일 (임시 범위)
+alter table channel_state add column if not exists answered_to date;
+alter table channel_state add column if not exists verified boolean;     -- 발송지연: 지연 필터가 실제로 걸린 것을 확인했는가
 alter table channel_state add column if not exists range_from date;   -- 문의: 마지막 성공 때 관리자 화면에 실제로 지정돼 있던 조회 시작일
 alter table channel_state add column if not exists range_to date;     -- 문의: 조회 끝일
 
 -- 문의 본문과 답변 본문. 목록과 따로 두어 상세를 열 때만 한 건씩 읽습니다.
--- 목록에서 글이 빠지면 함께 지워지고(cascade), 마지막 성공 수집 후 7일이 지나면 읽히지 않고 다음 수신 때 지워집니다.
+-- 자동 삭제는 없습니다. 보존 정책과 완전 수집 여부가 정해지기 전까지 목록에서 빠지거나 오래돼도 그대로 두고, 지우는 것은 channel_forget()을 직접 부를 때뿐입니다.
+-- 길이 제한(10000자)을 넘으면 앞부분만 두되, 원래 길이를 body_len, answer_len에 남겨 잘렸다는 것을 알 수 있게 합니다.
 create table if not exists channel_texts (
   channel text not null,
   kind text not null,
   ext_key text not null,
   body text,
   answer text,
+  body_len int,
+  answer_len int,
   primary key (channel, kind, ext_key),
   foreign key (channel, kind, ext_key) references channel_items on delete cascade
 );
+alter table channel_texts add column if not exists body_len int;
+alter table channel_texts add column if not exists answer_len int;
 alter table channel_texts enable row level security;
 drop policy if exists read_channel_texts on channel_texts;
-create policy read_channel_texts on channel_texts for select to authenticated using (is_member() and exists (
-  select 1 from channel_items i where i.channel = channel_texts.channel and i.kind = channel_texts.kind and i.ext_key = channel_texts.ext_key and i.synced_at > now() - interval '7 days'));
+create policy read_channel_texts on channel_texts for select to authenticated using (is_member());
 
 alter table channel_items enable row level security;
 alter table channel_state enable row level security;
@@ -84,7 +92,7 @@ create or replace function channel_ingest_section(s jsonb, p_run timestamptz) re
 language plpgsql security definer set search_path = public as $$
 declare
   ch text := s ->> 'channel'; kd text := s ->> 'kind'; st text := s ->> 'status';
-  prev_ran timestamptz; today date := (p_run at time zone 'Asia/Seoul')::date; r_from date; r_to date;
+  prev_ran timestamptz; today date := (p_run at time zone 'Asia/Seoul')::date; r_from date; r_to date; a_from date; a_to date; fv boolean; cap int := 10000;
   bad text; n int; msg text;
 begin
   select ran_at into prev_ran from channel_state where channel = ch and kind = kd;
@@ -100,7 +108,7 @@ begin
   end if;
 
   begin
-    select string_agg(k, ', ') into bad from jsonb_object_keys(s) k where k not in ('channel', 'kind', 'status', 'message', 'range', 'total', 'complete', 'items');
+    select string_agg(k, ', ') into bad from jsonb_object_keys(s) k where k not in ('channel', 'kind', 'status', 'message', 'range', 'answered_range', 'filter_verified', 'total', 'complete', 'items');
     if bad is not null then raise exception '구역에 받지 않는 항목이 있습니다: %', bad; end if;
     if st is distinct from 'ok' then raise exception 'status는 ok, reauth, error, partial 중 하나여야 합니다.'; end if;
     if s -> 'complete' is distinct from 'true'::jsonb then raise exception '끝까지 읽었다는 표시(complete: true)가 없습니다.'; end if;
@@ -117,7 +125,22 @@ begin
       r_from := (s #>> '{range,from}')::date; r_to := (s #>> '{range,to}')::date;
       if r_to not between today - 1 and today or r_from not between today - 15 and today - 11 then
         raise exception '문의 조회 기간이 약 2주가 아닙니다. 시작일은 %부터 % 사이, 끝일은 % 또는 %여야 합니다. (받은 값 %부터 %)', today - 15, today - 11, today - 1, today, r_from, r_to; end if;
-    elsif s ? 'range' then raise exception '발송지연은 현재 목록 전체를 받으므로 range를 넣지 않습니다.';
+      -- 답변 완료 건: 임시로 같은 약 2주(오차 허용). 답변 완료 건이 하나라도 있으면 실제로 조회한 기간을 answered_range로 따로 밝혀야 합니다.
+      if s ? 'answered_range' then
+        if coalesce(s #>> '{answered_range,from}', '') !~ '^\d{4}-\d\d-\d\d$' or coalesce(s #>> '{answered_range,to}', '') !~ '^\d{4}-\d\d-\d\d$' then raise exception '답변 완료 조회 기간(answered_range)이 날짜가 아닙니다.'; end if;
+        if s #> '{answered_range,verified}' is distinct from 'true'::jsonb then raise exception '답변 완료 조회의 날짜 칸 실제 값을 확인했다는 표시(answered_range.verified)가 없습니다.'; end if;
+        a_from := (s #>> '{answered_range,from}')::date; a_to := (s #>> '{answered_range,to}')::date;
+        if a_to not between today - 1 and today or a_from not between today - 15 and today - 11 then
+          raise exception '답변 완료 조회 기간이 약 2주가 아닙니다. (받은 값 %부터 %)', a_from, a_to; end if;
+      elsif exists (select 1 from jsonb_array_elements(s -> 'items') i where i ->> 'status' = 'answered') then
+        raise exception '답변 완료 건이 있는데 그 조회 기간(answered_range)이 없습니다.';
+      end if;
+      if s ? 'filter_verified' then raise exception '문의 구역에는 filter_verified를 넣지 않습니다.'; end if;
+    else
+      if s ? 'range' or s ? 'answered_range' then raise exception '발송지연은 현재 목록 전체를 받으므로 range를 넣지 않습니다.'; end if;
+      -- 지연 필터가 실제로 걸렸는지 확인했는가. 확인하지 못했으면 false로 보내고, 화면은 0건이어도 0건으로 확정하지 않습니다.
+      if jsonb_typeof(s -> 'filter_verified') is distinct from 'boolean' then raise exception '발송지연 구역에는 지연 필터를 확인했는지(filter_verified: true 또는 false)를 꼭 적습니다.'; end if;
+      fv := (s ->> 'filter_verified')::boolean;
     end if;
 
     select string_agg(distinct k, ', ') into bad from jsonb_array_elements(s -> 'items') i, lateral jsonb_object_keys(case when jsonb_typeof(i) = 'object' then i else '{}'::jsonb end) k
@@ -143,25 +166,37 @@ begin
       (i ->> 'opened_at')::timestamptz > p_run + interval '5 minutes'
       or (i ->> 'closed_at')::timestamptz < (i ->> 'opened_at')::timestamptz
       or (i ->> 'closed_at')::timestamptz > p_run + interval '5 minutes'
-      or (kd = 'inquiry' and ((i ->> 'opened_at')::timestamptz at time zone 'Asia/Seoul')::date not between r_from - 1 and r_to + 1)
+      or (kd = 'inquiry' and i ->> 'status' = 'waiting' and ((i ->> 'opened_at')::timestamptz at time zone 'Asia/Seoul')::date not between r_from - 1 and r_to + 1)
+      -- 답변 완료 조회가 접수일 기준인지 답변일 기준인지 미확인이라, 둘 중 하나가 기간(앞뒤 하루 여유) 안이면 받습니다.
+      or (kd = 'inquiry' and i ->> 'status' = 'answered' and ((i ->> 'opened_at')::timestamptz at time zone 'Asia/Seoul')::date not between a_from - 1 and a_to + 1
+          and ((i ->> 'closed_at')::timestamptz at time zone 'Asia/Seoul')::date not between a_from - 1 and a_to + 1)
       or (kd = 'delay' and (i ->> 'opened_at')::timestamptz < p_run - interval '90 days');
     if n is not null then raise exception '%번째 항목의 날짜가 받는 범위 밖입니다.', n; end if;
 
     select count(*) - count(distinct i ->> 'id') into n from jsonb_array_elements(s -> 'items') i;
     if n > 0 then raise exception '같은 번호가 두 번 들어 있습니다. 임의로 합치지 않고 받지 않습니다. (%건)', n; end if;
 
-    delete from channel_items where channel = ch and kind = kd;
-    insert into channel_items (channel, kind, ext_key, tail, category, product, title, status, opened_at, due_on, closed_at, synced_at)
+    -- 이번 목록에 없는 글은 지우지 않고 "목록에 없음"으로만 표시합니다. 본문도 그대로 둡니다.
+    update channel_items c set present = false where c.channel = ch and c.kind = kd and c.present
+      and not exists (select 1 from jsonb_array_elements(s -> 'items') i where c.ext_key = encode(sha256(convert_to(ch || ':' || kd || ':' || (i ->> 'id'), 'UTF8')), 'hex'));
+    insert into channel_items (channel, kind, ext_key, tail, category, product, title, status, opened_at, due_on, closed_at, synced_at, present)
     select ch, kd, encode(sha256(convert_to(ch || ':' || kd || ':' || (i ->> 'id'), 'UTF8')), 'hex'), right(i ->> 'id', 4),
       channel_clean(i ->> 'category', 20), channel_clean(i ->> 'product', 80), channel_clean(i ->> 'title', 80),
-      i ->> 'status', (i ->> 'opened_at')::timestamptz, (i ->> 'due_on')::date, (i ->> 'closed_at')::timestamptz, p_run
-    from jsonb_array_elements(s -> 'items') i;
+      i ->> 'status', (i ->> 'opened_at')::timestamptz, (i ->> 'due_on')::date, (i ->> 'closed_at')::timestamptz, p_run, true
+    from jsonb_array_elements(s -> 'items') i
+    on conflict (channel, kind, ext_key) do update set tail = excluded.tail, category = excluded.category, product = excluded.product, title = excluded.title, status = excluded.status,
+      opened_at = excluded.opened_at, due_on = excluded.due_on, closed_at = excluded.closed_at, synced_at = excluded.synced_at, present = true;
     get diagnostics n = row_count;
-    insert into channel_texts (channel, kind, ext_key, body, answer)
-    select ch, kd, encode(sha256(convert_to(ch || ':' || kd || ':' || (i ->> 'id'), 'UTF8')), 'hex'), channel_clean_body(i ->> 'body', 4000), channel_clean_body(i ->> 'answer', 4000)
-    from jsonb_array_elements(s -> 'items') i where kd = 'inquiry' and coalesce(channel_clean_body(i ->> 'body', 4000), channel_clean_body(i ->> 'answer', 4000)) is not null;
-    insert into channel_state (channel, kind, code, message, count, ran_at, last_ok_at, range_from, range_to) values (ch, kd, 'ok', null, n, p_run, p_run, r_from, r_to)
-    on conflict (channel, kind) do update set code = 'ok', message = null, count = excluded.count, ran_at = excluded.ran_at, last_ok_at = excluded.last_ok_at, range_from = excluded.range_from, range_to = excluded.range_to;
+    -- 본문: 새로 온 값이 있으면 바꾸고, 이번에 오지 않은 칸은 이전 값을 그대로 둡니다.
+    insert into channel_texts (channel, kind, ext_key, body, answer, body_len, answer_len)
+    select ch, kd, encode(sha256(convert_to(ch || ':' || kd || ':' || (i ->> 'id'), 'UTF8')), 'hex'), channel_clean_body(i ->> 'body', cap), channel_clean_body(i ->> 'answer', cap),
+      length(channel_clean_body(i ->> 'body', 1000000)), length(channel_clean_body(i ->> 'answer', 1000000))
+    from jsonb_array_elements(s -> 'items') i where kd = 'inquiry' and coalesce(channel_clean_body(i ->> 'body', cap), channel_clean_body(i ->> 'answer', cap)) is not null
+    on conflict (channel, kind, ext_key) do update set body = coalesce(excluded.body, channel_texts.body), body_len = case when excluded.body is null then channel_texts.body_len else excluded.body_len end,
+      answer = coalesce(excluded.answer, channel_texts.answer), answer_len = case when excluded.answer is null then channel_texts.answer_len else excluded.answer_len end;
+    insert into channel_state (channel, kind, code, message, count, ran_at, last_ok_at, range_from, range_to, answered_from, answered_to, verified) values (ch, kd, 'ok', null, n, p_run, p_run, r_from, r_to, a_from, a_to, fv)
+    on conflict (channel, kind) do update set code = 'ok', message = null, count = excluded.count, ran_at = excluded.ran_at, last_ok_at = excluded.last_ok_at, range_from = excluded.range_from, range_to = excluded.range_to,
+      answered_from = excluded.answered_from, answered_to = excluded.answered_to, verified = excluded.verified;
     return jsonb_build_object('channel', ch, 'kind', kd, 'result', 'replaced', 'count', n);
   exception when others then
     -- 이 구역에서 한 일은 모두 되돌려지고(기존 목록 유지), 실패했다는 사실만 남깁니다.
@@ -194,8 +229,6 @@ begin
   if n > 0 then raise exception '형식 오류: 같은 채널과 종류가 두 번 들어 있습니다.'; end if;
 
   perform pg_advisory_xact_lock(hashtext('channel_feed'));
-  -- 보존 기간(마지막 성공 수집 후 7일)이 지난 본문은 어느 채널 것이든 지웁니다.
-  delete from channel_texts t using channel_items i where i.channel = t.channel and i.kind = t.kind and i.ext_key = t.ext_key and i.synced_at <= now() - interval '7 days';
   for s in select * from jsonb_array_elements(p -> 'sections') loop
     outp := outp || channel_ingest_section(s, v_run);
   end loop;
@@ -216,13 +249,13 @@ end $$;
 drop function if exists channel_status();
 -- 화면에 보여 줄 채널별 상태. 한 번도 받은 적이 없으면 never, 성공했지만 90분이 지났으면 stale입니다.
 create or replace function channel_status()
-returns table (channel text, kind text, state text, count int, ran_at timestamptz, last_ok_at timestamptz, message text, range_from date, range_to date)
+returns table (channel text, kind text, state text, count int, ran_at timestamptz, last_ok_at timestamptz, message text, range_from date, range_to date, answered_from date, answered_to date, verified boolean)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not is_member() then raise exception 'permission denied'; end if;
   return query select c.c, k.k,
     case when t.code is null then 'never' when t.code = 'ok' and t.ran_at < now() - interval '90 minutes' then 'stale' else t.code end,
-    t.count, t.ran_at, t.last_ok_at, t.message, t.range_from, t.range_to
+    t.count, t.ran_at, t.last_ok_at, t.message, t.range_from, t.range_to, t.answered_from, t.answered_to, t.verified
   from (values ('naverpay'), ('talkcheckout')) c(c) cross join (values ('inquiry'), ('delay')) k(k)
   left join channel_state t on t.channel = c.c and t.kind = k.k order by 1, 2 desc;
 end $$;

@@ -124,17 +124,20 @@
   const CH = { naverpay: ['네이버', '네이버페이센터'], talkcheckout: ['카카오', '톡체크아웃 관리자'] }, KINDS = ['inquiry', 'delay'];
   function feed(items, states, now) {
     const st = {};
-    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '', rf: null, rt: null };
-    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '', rf: s.range_from || null, rt: s.range_to || null }); }
-    const rows = (items || []).filter(i => st[i.channel + ':' + i.kind]?.okAt).map(i => ({ id: 'n' + i.channel[0] + i.kind[0] + String(i.ext_key).slice(0, 20), key: i.ext_key, channel: i.channel, kind: i.kind, ch: CH[i.channel][0], to: CH[i.channel][1],
+    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '', rf: null, rt: null, af: null, at2: null, ver: null };
+    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '', rf: s.range_from || null, rt: s.range_to || null, af: s.answered_from || null, at2: s.answered_to || null, ver: s.verified ?? null }); }
+    const rows = (items || []).filter(i => st[i.channel + ':' + i.kind]?.okAt).map(i => ({ id: 'n' + i.channel[0] + i.kind[0] + String(i.ext_key).slice(0, 20), key: i.ext_key, here: i.present !== false, channel: i.channel, kind: i.kind, ch: CH[i.channel][0], to: CH[i.channel][1],
       cat: i.category || '', product: i.product || '', title: i.title || '', tail: i.tail || '', status: i.status, at: i.opened_at, due: i.due_on || null, closed: i.closed_at || null }))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     // 상태를 글로: n은 그 칸에서 지금 보여 주는 건수. 성공한 적이 없으면 건수를 말하지 않습니다.
-    const label = (s, n) => s.state === 'never' ? '미연결' : s.state === 'ok' ? `${n}건` : s.state === 'stale' ? `${n}건 (${age(s.okAt, now)} 전 기준)`
+    // 발송지연은 지연 필터가 실제로 걸렸는지 확인되기 전에는 0건이어도 0건이라고 하지 않습니다.
+    const cnt = (s, n) => s.kind === 'delay' && s.ver === false ? (n ? `${n}건, 필터 미검증` : '미확정, 필터 미검증') : `${n}건`;
+    const label = (s, n) => s.state === 'never' ? '미연결' : s.state === 'ok' ? cnt(s, n) : s.state === 'stale' ? `${cnt(s, n)} (${age(s.okAt, now)} 전 기준)`
       : (s.state === 'reauth' ? '재인증 필요' : '수집 실패') + (s.okAt ? ` (${fmt(s.okAt)} 기준 ${n}건)` : '');
     const bad = s => !['ok', 'never'].includes(s.state);
+    const sure = s => s.state === 'ok' && !(s.kind === 'delay' && s.ver === false);
     const of = k => Object.values(st).filter(s => s.kind === k);
-    return { st, rows, label, bad, of, CH };
+    return { st, rows, label, bad, sure, of, CH };
   }
   g.DashModel = { feed, build, bizDays, age, fmt, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

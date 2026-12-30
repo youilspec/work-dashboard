@@ -41,7 +41,7 @@ window.DASH_SAMPLE = function (now) {
     fi('naverpay', 'delay', 7, { product: '노엘 숄더백 블랙', opened_at: ago(7, 1), due_on: ago(3).slice(0, 10) }),
     fi('talkcheckout', 'delay', 8, { product: '노엘 숄더백 블랙', opened_at: ago(7, 4), due_on: ago(3).slice(0, 10) })],
     texts: { [fi('naverpay', 'inquiry', 1).ext_key]: { body: '예시 문의 본문입니다. 주문한 지 일주일인데 언제 출발하나요?', answer: null }, [fi('naverpay', 'inquiry', 6).ext_key]: { body: '예시 문의 본문입니다.', answer: '예시 답변입니다. 오늘 출고 예정입니다.' } },
-    states: [{ channel: 'naverpay', kind: 'inquiry', state: 'ok', count: 4, range_from: ago(13).slice(0, 10), range_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'naverpay', kind: 'delay', state: 'ok', count: 1, ran_at: ago(0, .2), last_ok_at: ago(0, .2) },
+    states: [{ channel: 'naverpay', kind: 'inquiry', state: 'ok', count: 4, range_from: ago(13).slice(0, 10), range_to: ago(0).slice(0, 10), answered_from: ago(13).slice(0, 10), answered_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'naverpay', kind: 'delay', state: 'ok', count: 1, verified: false, ran_at: ago(0, .2), last_ok_at: ago(0, .2) },
       { channel: 'talkcheckout', kind: 'inquiry', state: 'ok', count: 2, range_from: ago(14).slice(0, 10), range_to: ago(0).slice(0, 10), ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'talkcheckout', kind: 'delay', state: 'reauth', count: 1, ran_at: ago(0, .2), last_ok_at: ago(0, 5), message: '추가 인증 화면이 나와 읽지 못함' }] };
   const Msg = [{ id: 'm1', ch: '카카오톡', who: '물류 담당', sum: '내일은 오후 2시에 출고 마감. 급한 건은 오전에 전달', todo: '급한 주문 오전 전달', at: '14:05' },
     { id: 'm2', ch: '메일', who: '카드사 정산팀', sum: '이번 주 정산서 발송. 다음 주 월요일 입금 예정', todo: '', at: '11:20' },

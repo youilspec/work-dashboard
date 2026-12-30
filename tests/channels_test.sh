@@ -30,9 +30,9 @@ create function tt.q(id text, h numeric, x jsonb default '{}') returns jsonb lan
 create function tt.d(id text, h numeric, x jsonb default '{}') returns jsonb language sql as $$ select jsonb_build_object('id', id, 'product', '루나 하프문백 블랙', 'status', 'delayed', 'opened_at', tt.ts(h), 'due_on', tt.day(1)) || x $$;
 create function tt.sec(ch text, kd text, items jsonb, x jsonb default '{}') returns jsonb language sql as $$
   select jsonb_build_object('channel', ch, 'kind', kd, 'status', 'ok', 'complete', true, 'total', jsonb_array_length(items), 'items', items)
-    || case when kd = 'inquiry' then jsonb_build_object('range', jsonb_build_object('from', tt.day(13), 'to', tt.day(0), 'verified', true)) else '{}' end || x $$;
+    || case when kd = 'inquiry' then jsonb_build_object('range', jsonb_build_object('from', tt.day(13), 'to', tt.day(0), 'verified', true), 'answered_range', jsonb_build_object('from', tt.day(13), 'to', tt.day(0), 'verified', true)) else jsonb_build_object('filter_verified', true) end || x $$;
 create function tt.pay(secs jsonb, ago numeric default 0) returns jsonb language sql as $$ select jsonb_build_object('version', 1, 'run_at', tt.ts(ago), 'sections', secs) $$;
-create function tt.snap() returns text language sql as $$ select coalesce(string_agg(left(channel, 1) || left(kind, 1) || tail || ':' || status, ',' order by channel, kind, tail), '') from channel_items $$;
+create function tt.snap() returns text language sql as $$ select coalesce(string_agg(left(channel, 1) || left(kind, 1) || tail || ':' || status, ',' order by channel, kind, tail), '') from channel_items where present $$;
 create function tt.st(ch text, kd text) returns text language sql security definer as $$ select code || '/' || coalesce(count::text, '-') || '/' || (last_ok_at is not null) from channel_state where channel = ch and kind = kd $$;
 grant execute on all functions in schema tt to authenticated, anon;
 SQL
@@ -107,27 +107,49 @@ t "통째로 거절된 뒤에도 목록은 그대로"        "$(m "select tt.sna
 ( m "select ingest_channels(tt.pay(jsonb_build_array(tt.sec('naverpay','delay', (select jsonb_agg(tt.d('X-' || g, 3)) from generate_series(1001, 1300) g))), 0.002))" >/dev/null ) &
 ( m "select ingest_channels(tt.pay(jsonb_build_array(tt.sec('naverpay','delay', (select jsonb_agg(tt.d('Y-' || g, 3)) from generate_series(1001, 1200) g))), 0.001))" >/dev/null ) &
 wait
-t "동시에 두 번 넣어도 한쪽의 완전한 목록만 남는다" "$(m "select count(*) in (200, 300), count(*) = (select count from channel_status() where channel = 'naverpay' and kind = 'delay') from channel_items where channel = 'naverpay' and kind = 'delay'")" "t|t"
+t "동시에 두 번 넣어도 한쪽의 완전한 목록만 남는다" "$(m "select count(*) in (200, 300), count(*) = (select count from channel_status() where channel = 'naverpay' and kind = 'delay') from channel_items where present and channel = 'naverpay' and kind = 'delay'")" "t|t"
 psql "${P[@]}" -qAt -c "update channel_state set code = 'ok', ran_at = now() - interval '2 hours', last_ok_at = now() - interval '2 hours' where channel = 'talkcheckout' and kind = 'inquiry'"
 t "성공 후 90분이 지나면 stale로 바뀐다 (건수는 마지막 성공 기준)" "$(m "select state || '/' || count from channel_status() where channel = 'talkcheckout' and kind = 'inquiry'")" "stale/1"
-echo "[문의 본문과 답변: 비공개 저장, 보존, 삭제]"
-N() { echo "tt.pay(jsonb_build_array(tt.sec('naverpay','$1', $2)), $3)"; }
+echo "[문의 본문과 답변: 비공개 저장, 자동 삭제 없음, 잘림 표시]"
+N() { echo "tt.pay(jsonb_build_array(tt.sec('naverpay','$1', $2 ${4:+, $4}) ${5:-}), $3)"; }
 ANS="jsonb_build_object('status', 'answered', 'closed_at', tt.ts(2), 'answer', '가짜 답변입니다.')"
 TX="jsonb_build_array(tt.q('NQ-0001', 5, jsonb_build_object('body', E'가짜 문의 본문입니다.\\n연락처 010-1234-5678, 메일 a@b.co')), tt.q('NQ-0002', 30, $ANS || '{\"body\":\"가짜 문의 둘\"}'), tt.q('NQ-0003', 4))"
-t "본문과 답변이 든 문의를 받는다"                     "$(sleep 1.1; ing "$(N inquiry "$TX" 0)")" "naverpay/inquiry=replaced"
+S() { sleep 1.1; ing "$(N "$@")"; }
+t "본문과 답변이 든 문의를 받는다"                     "$(S inquiry "$TX" 0)" "naverpay/inquiry=replaced"
 t "등록 계정은 본문과 답변을 읽고, 연락처와 메일은 가려져 있다" "$(m "select count(*), bool_or(body ~ '010|@'), bool_or(body like '%[가림]%'), count(answer) from channel_texts")" "2|f|t|1"
 t "목록 표에는 본문 칸이 없다"                         "$(psql "${P[@]}" -qAt -c "select count(*) from information_schema.columns where table_name = 'channel_items' and column_name in ('body', 'answer')")" "0"
 t "등록되지 않은 계정은 본문을 못 읽는다"              "$(as authenticated "$OUT" "select count(*) from channel_texts")" "0"
 t "로그인하지 않으면 본문을 못 읽는다"                 "$(as anon '{}' "select count(*) from channel_texts")" "*permission denied*"
 t "등록 계정도 본문을 직접 고치지 못한다"              "$(m "update channel_texts set body = 'x' returning 1")" "*permission denied*"
-t "답변 전인데 답변 본문이 있으면 받지 않는다"         "$(sleep 1.1; ing "$(N inquiry "jsonb_build_array(tt.q('NQ-0001', 5, '{\"answer\":\"x\"}'))" 0)")" "naverpay/inquiry=rejected"
-t "발송지연에 본문이 있으면 받지 않는다"               "$(sleep 1.1; ing "$(N delay "jsonb_build_array(tt.d('A-1001', 3, '{\"body\":\"x\"}'))" 0)")" "naverpay/delay=rejected"
-t "본문을 받아도 이름이나 아이디는 여전히 받지 않는다" "$(sleep 1.1; ing "$(N inquiry "jsonb_build_array(tt.q('NQ-0001', 5, '{\"body\":\"x\",\"buyer_id\":\"abc\"}'))" 0)")" "naverpay/inquiry=rejected"
+t "답변 전인데 답변 본문이 있으면 받지 않는다"         "$(S inquiry "jsonb_build_array(tt.q('NQ-0001', 5, '{\"answer\":\"x\"}'))" 0)" "naverpay/inquiry=rejected"
+t "발송지연에 본문이 있으면 받지 않는다"               "$(S delay "jsonb_build_array(tt.d('A-1001', 3, '{\"body\":\"x\"}'))" 0)" "naverpay/delay=rejected"
+t "본문을 받아도 이름이나 아이디는 여전히 받지 않는다" "$(S inquiry "jsonb_build_array(tt.q('NQ-0001', 5, '{\"body\":\"x\",\"buyer_id\":\"abc\"}'))" 0)" "naverpay/inquiry=rejected"
 t "거절된 뒤에도 본문은 그대로"                        "$(m "select count(*) from channel_texts")" "2"
-t "4000자를 넘는 본문은 잘라서 둔다"                   "$(sleep 1.1; ing "$(N inquiry "jsonb_build_array(tt.q('NQ-0001', 5, jsonb_build_object('body', repeat('가', 5000))), tt.q('NQ-0002', 30, $ANS))" 0)") $(m "select max(length(body)) from channel_texts")" "naverpay/inquiry=replaced 4000"
-t "목록에서 빠진 글의 본문은 함께 지워진다"            "$(sleep 1.1; ing "$(N inquiry "jsonb_build_array(tt.q('NQ-0002', 30, $ANS))" 0)") $(m "select count(*), count(body), count(answer) from channel_texts")" "naverpay/inquiry=replaced 1|0|1"
-psql "${P[@]}" -qAt -c "update channel_items set synced_at = now() - interval '8 days' where channel = 'naverpay' and kind = 'inquiry'"
-t "마지막 성공 수집 후 7일이 지나면 본문이 읽히지 않는다" "$(m "select count(*) from channel_texts")" "0"
-t "다른 구역 결과만 들어와도 기한 지난 본문은 지워진다" "$(sleep 1.1; ing "$(N delay "'[]'" 0)") $(psql "${P[@]}" -qAt -c "select count(*) from channel_texts")" "naverpay/delay=replaced 0"
-t "본문 모두 삭제: 등록 계정만 할 수 있고 목록은 남는다" "$(sleep 1.1; ing "$(N inquiry "$TX" 0)") $(as authenticated "$OUT" "select channel_forget()" | grep -o 'permission denied') $(m "select channel_forget()") $(psql "${P[@]}" -qAt -c "select (select count(*) from channel_texts), (select count(*) from channel_items where channel = 'naverpay' and kind = 'inquiry')")" "naverpay/inquiry=replaced permission denied 2 0|3"
+t "10000자를 넘는 본문은 앞부분만 두고 원래 길이를 남겨 잘림을 알린다" "$(S inquiry "jsonb_build_array(tt.q('NQ-0001', 5, jsonb_build_object('body', repeat('가', 12345))), tt.q('NQ-0002', 30, $ANS), tt.q('NQ-0003', 4))" 0) $(m "select length(body), body_len, body_len > length(body) from channel_texts where body_len > 100")" "naverpay/inquiry=replaced 10000|12345|t"
+t "잘리지 않은 본문은 저장 길이와 원래 길이가 같다"    "$(m "select bool_and(answer_len = length(answer)) from channel_texts where answer is not null")" "t"
+t "이번에 본문 없이 온 글은 이전 본문을 그대로 둔다"   "$(m "select body from channel_texts t join channel_items i using (channel, kind, ext_key) where i.tail = '0002'")" "가짜 문의 둘"
+
+echo "[자동 삭제 없음]"
+t "목록에서 빠진 글은 지우지 않고 '목록에 없음'으로만 바꾸며 본문도 남는다" "$(S inquiry "jsonb_build_array(tt.q('NQ-0002', 30, $ANS))" 0) $(m "select count(*), count(*) filter (where present), (select count(*) from channel_texts) from channel_items where channel = 'naverpay' and kind = 'inquiry'")" "naverpay/inquiry=replaced 3|1|2"
+t "상태의 건수는 이번 목록의 건수다"                   "$(m "select count from channel_status() where channel = 'naverpay' and kind = 'inquiry'")" "1"
+t "다시 목록에 나타나면 '목록에 있음'으로 돌아온다"    "$(S inquiry "jsonb_build_array(tt.q('NQ-0001', 5), tt.q('NQ-0002', 30, $ANS))" 0) $(m "select string_agg(tail || ':' || present, ',' order by tail) from channel_items where channel = 'naverpay' and kind = 'inquiry'")" "naverpay/inquiry=replaced 0001:true,0002:true,0003:false"
+psql "${P[@]}" -qAt -c "update channel_items set synced_at = now() - interval '40 days' where channel = 'naverpay' and kind = 'inquiry'"
+t "오래돼도 본문은 읽히고, 다른 결과가 들어와도 지워지지 않는다" "$(m "select count(*) from channel_texts") $(S delay "'[]'" 0) $(psql "${P[@]}" -qAt -c "select count(*) from channel_texts")" "2 naverpay/delay=replaced 2"
+t "발송지연도 목록에서 빠진 주문을 지우지 않는다"      "$(psql "${P[@]}" -qAt -c "select count(*) > 0, count(*) filter (where present) from channel_items where channel = 'naverpay' and kind = 'delay'")" "t|0"
+t "지우는 것은 직접 요청할 때뿐: 등록 계정만, 본문만, 목록은 남는다" "$(as authenticated "$OUT" "select channel_forget()" | grep -o 'permission denied') $(m "select channel_forget()") $(psql "${P[@]}" -qAt -c "select (select count(*) from channel_texts), (select count(*) from channel_items where channel = 'naverpay' and kind = 'inquiry')")" "permission denied 2 0|3"
+
+echo "[답변 완료 임시 범위]"
+AR() { echo "jsonb_build_object('answered_range', jsonb_build_object('from', tt.day($1), 'to', tt.day($2), 'verified', ${3:-true}))"; }
+t "답변 완료 건이 있는데 그 조회 기간이 없으면 받지 않는다" "$(S inquiry "jsonb_build_array(tt.q('NQ-0002', 30, $ANS))" 0 "" "- 'answered_range'")" "naverpay/inquiry=rejected"
+t "답변 완료 기간도 약 2주 오차 안이면 받고, 실제 기간을 남긴다" "$(S inquiry "jsonb_build_array(tt.q('NQ-0002', 30, $ANS))" 0 "$(AR 15 1)") $(m "select answered_from = tt.day(15)::date, answered_to = tt.day(1)::date, range_from = tt.day(13)::date from channel_status() where channel = 'naverpay' and kind = 'inquiry'")" "naverpay/inquiry=replaced t|t|t"
+t "답변 완료 기간이 16일 전부터거나 확인 표시가 없으면 받지 않는다" "$(S inquiry "'[]'" 0 "$(AR 16 0)") $(S inquiry "'[]'" 0 "$(AR 13 0 false)")" "naverpay/inquiry=rejected naverpay/inquiry=rejected"
+t "접수는 기간 밖이어도 답변일이 기간 안이면 받는다 (기준이 미확인이라)" "$(S inquiry "jsonb_build_array(tt.q('NQ-0009', 24 * 20, jsonb_build_object('status', 'answered', 'closed_at', tt.ts(3))))" 0)" "naverpay/inquiry=replaced"
+t "접수일도 답변일도 기간 밖인 답변 완료 건은 받지 않는다" "$(S inquiry "jsonb_build_array(tt.q('NQ-0009', 24 * 30, jsonb_build_object('status', 'answered', 'closed_at', tt.ts(24 * 20))))" 0)" "naverpay/inquiry=rejected"
+t "답변 전 문의는 여전히 접수일로만 본다"              "$(S inquiry "jsonb_build_array(tt.q('NQ-0009', 24 * 20))" 0)" "naverpay/inquiry=rejected"
+
+echo "[발송지연 필터 검증 여부]"
+t "필터 확인 여부를 적지 않은 발송지연은 받지 않는다"  "$(S delay "'[]'" 0 "" "- 'filter_verified'")" "naverpay/delay=rejected"
+t "필터 미검증 0건은 받되 미검증으로 남는다 (0건 확정 아님)" "$(S delay "'[]'" 0 "'{\"filter_verified\":false}'") $(m "select state, count, verified from channel_status() where channel = 'naverpay' and kind = 'delay'")" "naverpay/delay=replaced ok|0|f"
+t "필터 확인된 0건은 확인됨으로 남는다"                "$(S delay "'[]'" 0) $(m "select state, count, verified from channel_status() where channel = 'naverpay' and kind = 'delay'")" "naverpay/delay=replaced ok|0|t"
+t "문의 구역에 filter_verified가 있으면 받지 않는다"   "$(S inquiry "'[]'" 0 "'{\"filter_verified\":true}'")" "naverpay/inquiry=rejected"
 echo "$n개 확인"; [[ $ok == 1 ]] && echo "채널 수신 확인 모두 통과" || { echo "채널 수신 확인 실패"; exit 1; }
