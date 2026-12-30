@@ -47,7 +47,7 @@ window.DASH_SAMPLE = function (now) {
       { channel: 'naverpay', kind: 'pending', state: 'ok', count: 2, ran_at: ago(0, .2), last_ok_at: ago(0, .2) }, { channel: 'naverpay', kind: 'claims', state: 'ok', count: 2, counts: { cancel: 0, return: 2, exchange: 0 }, ran_at: ago(0, .2), last_ok_at: ago(0, .2) },
       { channel: 'talkcheckout', kind: 'claims', state: 'ok', count: 1, counts: { cancel: 1, return: 0 }, ran_at: ago(0, .2), last_ok_at: ago(0, .2) }] };
   const todos = [{ id: 'Sa01', body: '예시 거래처 세금계산서 2건 승인 (~' + (+ago(-3).slice(5, 7)) + '/' + (+ago(-3).slice(8, 10)) + ') (메일 링크)', links: [{ text: '메일 링크', url: 'https://example.com/' }], created_at: ago(1) },
-    { id: 'Sa02', body: '촬영 스튜디오에 날짜 회신', created_at: ago(0, 5) }, { id: 'Sa03', body: '노엘 블랙 추가 생산 수량 결정\n열흘 뒤부터 생산 가능', created_at: ago(2) },
+    { id: 'Sa02', status: 'doing', body: '촬영 스튜디오에 날짜 회신', created_at: ago(0, 5) }, { id: 'Sa03', body: '노엘 블랙 추가 생산 수량 결정\n열흘 뒤부터 생산 가능', status: 'hold', created_at: ago(2) },
     { id: 'Sa04', body: '수입 통관비 송금', created_at: ago(4), done_at: ago(1), done_by: 'slack' }];
   const gk = (n, c, name, x) => ({ it_code: 'IT' + String(2600000000000 + n), gr_code: 'GR' + String(2600000000000 + n), barcode: 'BA3A' + c, name, returned: false, excluded: false, present: true, ...x });
   const gtk = [gk(1, '19126', '노엘 숄더백 다크브라운', { ordered: 60, qty: 60, status: '입고대기', tracking: '예시', applied_at: ago(4) }), gk(2, '19129', '루나 하프문백 브라운', { ordered: 50, qty: 44, bad: 6, status: '검수완료', wh_in_at: ago(3), applied_at: ago(9) }),

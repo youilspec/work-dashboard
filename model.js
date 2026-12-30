@@ -225,7 +225,8 @@
     const dueText = due => { const n = left(due); return n < 0 ? `기한 ${-n}일 지남` : n === 0 ? '오늘까지' : n === 1 ? '내일까지' : `${n}일 남음`; };
     return { st, rows, label, bad, sure, of, CH, soon, dueText };
   }
-  // 슬랙 '해야 할 일'. 첫 줄을 제목으로 쓰고, 문구 끝의 "(~1/3)"은 기한으로 읽습니다. 기한이 가까운 순, 기한이 없으면 최근에 적은 순입니다.
+  // 슬랙 '해야 할 일'. 첫 줄을 제목으로 쓰고, 문구 끝의 "(~1/3)"은 기한으로 읽습니다. 대시보드에서 정한 마감일이 먼저이고, 없으면 슬랙에 지정된 날짜, 그다음이 문구입니다.
+  // 보류는 맨 뒤, 나머지는 마감일이 가까운 순, 같으면 진행중 먼저, 그다음 최근에 적은 순입니다.
   function todos(rows, now) {
     const today = dayKey(now);
     return (rows || []).map(r => {
@@ -235,10 +236,12 @@
         const mk = y => `${y}-${f[1].padStart(2, '0')}-${f[2].padStart(2, '0')}`, y = +day.slice(0, 4);
         due = Date.parse(mk(y)) < Date.parse(day) - 90 * DAY ? mk(y + 1) : mk(y);
       }
+      due = r.due_set ? r.due_on || null : r.slack_due || due;
+      const st = r.done_at ? 'done' : ['doing', 'hold'].includes(r.status) ? r.status : 'wait';
       const first = body.split('\n').map(x => x.trim()).find(Boolean) || '내용 없음';
-      return { id: r.id, title: (f ? first.replace(f[0], '') : first).replace(/\s+/g, ' ').trim() || first, body, due, at: r.created_at, done: r.done_at || null, by: r.done_by || null, wait: r.want || null,
-        links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !r.done_at };
-    }).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : new Date(b.at) - new Date(a.at));
+      return { id: r.id, title: (f ? first.replace(f[0], '') : first).replace(/\s+/g, ' ').trim() || first, body, due, st, at: r.created_at, done: r.done_at || null, by: r.done_by || null, wait: r.want || null,
+        links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !['done', 'hold'].includes(st) };
+    }).sort((a, b) => (a.st === 'hold') - (b.st === 'hold') || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0) || (b.st === 'doing') - (a.st === 'doing') || new Date(b.at) - new Date(a.at));
   }
   g.DashModel = { todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);
