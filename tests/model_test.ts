@@ -51,3 +51,30 @@ Deno.test('재고 파일에서 열을 찾아 읽는다', () => {
   assertEquals(M.stockRows(rows, g.head, g.cols), [{ code: '19124', barcode: 'BA3A19124', name: '노엘 숄더백 와인', qty: 2 }, { code: '19127', barcode: 'BA3A19127', name: '노엘 숄더백 블랙', qty: 1204 }]);
   assertEquals(M.guessStock([['a', 'b']]), null);
 });
+
+// ---- 네이버페이센터, 톡체크아웃 수신 결과
+const fi = (channel: string, kind: string, n: number, x: Record<string, unknown> = {}) => ({ channel, kind, ext_key: `${channel}${kind}${n}`.padEnd(24, '0'), tail: '000' + n, status: kind === 'delay' ? 'delayed' : 'waiting', product: '가방', opened_at: '2026-12-30T01:00:00Z', ...x });
+const fs = (channel: string, kind: string, state: string, x: Record<string, unknown> = {}) => ({ channel, kind, state, count: 0, ran_at: '2026-12-30T05:50:00Z', last_ok_at: state === 'ok' ? '2026-12-30T05:50:00Z' : null, message: '', ...x });
+Deno.test('받은 적 없는 채널은 0건이 아니라 미연결이다', () => {
+  const f = M.feed([], [], now);
+  assertEquals(Object.values(f.st).map((s: any) => [s.channel, s.kind, s.state, s.count, f.label(s, 0)]), [['naverpay', 'inquiry', 'never', null, '미연결'], ['naverpay', 'delay', 'never', null, '미연결'], ['talkcheckout', 'inquiry', 'never', null, '미연결'], ['talkcheckout', 'delay', 'never', null, '미연결']]);
+  assertEquals(f.rows, []);
+});
+Deno.test('연결된 채널의 0건과 미연결을 구분하고, 상태별 표현에 건수 기준 시각을 붙인다', () => {
+  const f = M.feed([fi('naverpay', 'inquiry', 1), fi('talkcheckout', 'delay', 2), fi('talkcheckout', 'inquiry', 3)],
+    [fs('naverpay', 'inquiry', 'ok', { count: 1 }), fs('naverpay', 'delay', 'ok'), fs('talkcheckout', 'delay', 'reauth', { last_ok_at: '2026-12-30T01:00:00Z', message: '추가 인증' }), fs('talkcheckout', 'inquiry', 'error')], now);
+  const L = (k: string, n: number) => f.label(f.st[k], n);
+  assertEquals([L('naverpay:inquiry', 1), L('naverpay:delay', 0), L('talkcheckout:delay', 1), L('talkcheckout:inquiry', 0)], ['1건', '0건', '재인증 필요 (12.30 10:00 기준 1건)', '수집 실패']);
+  assertEquals(L('naverpay:inquiry', 3).includes('전 기준'), false);
+  assertEquals(M.feed([], [fs('naverpay', 'inquiry', 'stale', { last_ok_at: '2026-12-30T03:00:00Z' })], now).label({ state: 'stale', okAt: '2026-12-30T03:00:00Z' }, 2), '2건 (3시간 전 기준)');
+  // 성공한 적 없는 칸(수집 실패)의 줄은 보여 주지 않고, 재인증 전 마지막으로 성공한 목록은 남긴다
+  assertEquals(f.rows.map((r: any) => [r.ch, r.kind, r.tail]), [['네이버', 'inquiry', '0001'], ['카카오', 'delay', '0002']]);
+  assertEquals([f.bad(f.st['naverpay:delay']), f.bad(f.st['talkcheckout:delay']), f.bad(f.st['talkcheckout:inquiry'])], [false, true, true]);
+});
+Deno.test('채널은 받은 값 그대로 나누고, 같은 상품과 제목이어도 합치지 않는다', () => {
+  const f = M.feed([fi('naverpay', 'inquiry', 1, { title: '같은 제목' }), fi('talkcheckout', 'inquiry', 1, { title: '같은 제목' }), fi('naverpay', 'inquiry', 2, { title: '같은 제목' }), fi('coupang', 'inquiry', 9)],
+    [fs('naverpay', 'inquiry', 'ok'), fs('talkcheckout', 'inquiry', 'ok')], now);
+  assertEquals(f.rows.length, 3);
+  assertEquals(new Set(f.rows.map((r: any) => r.id)).size, 3);
+  assertEquals(f.rows.map((r: any) => r.ch).sort(), ['네이버', '네이버', '카카오']);
+});

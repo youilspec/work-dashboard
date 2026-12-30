@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "run_at": "RUN_AT",
+  "sections": [
+    { "channel": "naverpay", "kind": "inquiry", "status": "ok", "complete": true, "total": 3, "range": { "from": "FROM", "to": "TO" },
+      "items": [
+        { "id": "FAKE-NQ-0001", "category": "배송", "product": "예시 숄더백 블랙", "title": "배송 일정 문의", "status": "waiting", "opened_at": "T1" },
+        { "id": "FAKE-NQ-0002", "category": "상품", "product": "예시 숄더백 와인", "title": "연락처 010-0000-0000 로 회신 요청", "status": "waiting", "opened_at": "T2" },
+        { "id": "FAKE-NQ-0003", "category": "교환", "product": "예시 하프문백", "status": "answered", "opened_at": "T1", "closed_at": "T2" }
+      ] },
+    { "channel": "naverpay", "kind": "delay", "status": "ok", "complete": true, "total": 1,
+      "items": [ { "id": "FAKE2026122900001", "product": "예시 숄더백 블랙", "status": "delayed", "opened_at": "T0", "due_on": "DUE" } ] },
+    { "channel": "talkcheckout", "kind": "inquiry", "status": "ok", "complete": true, "total": 0, "range": { "from": "FROM", "to": "TO" }, "items": [] },
+    { "channel": "talkcheckout", "kind": "delay", "status": "reauth", "message": "추가 인증 화면이 나와 읽지 못함" }
+  ]
+}

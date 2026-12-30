@@ -120,5 +120,21 @@
     }
     return out;
   }
-  g.DashModel = { build, bizDays, age, fmt, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  // 네이버페이센터와 톡체크아웃에서 받아 온 문의와 발송지연. 채널을 추정하지 않고 받은 그대로 나누며, 받은 적 없는 칸은 0건이 아니라 미연결입니다.
+  const CH = { naverpay: ['네이버', '네이버페이센터'], talkcheckout: ['카카오', '톡체크아웃 관리자'] }, KINDS = ['inquiry', 'delay'];
+  function feed(items, states, now) {
+    const st = {};
+    for (const c in CH) for (const k of KINDS) st[c + ':' + k] = { channel: c, kind: k, ch: CH[c][0], to: CH[c][1], state: 'never', count: null, at: null, okAt: null, msg: '' };
+    for (const s of states || []) { const x = st[s.channel + ':' + s.kind]; if (x) Object.assign(x, { state: s.state, count: s.count ?? null, at: s.ran_at || null, okAt: s.last_ok_at || null, msg: s.message || '' }); }
+    const rows = (items || []).filter(i => st[i.channel + ':' + i.kind]?.okAt).map(i => ({ id: 'n' + i.channel[0] + i.kind[0] + String(i.ext_key).slice(0, 20), channel: i.channel, kind: i.kind, ch: CH[i.channel][0], to: CH[i.channel][1],
+      cat: i.category || '', product: i.product || '', title: i.title || '', tail: i.tail || '', status: i.status, at: i.opened_at, due: i.due_on || null, closed: i.closed_at || null }))
+      .sort((a, b) => new Date(a.at) - new Date(b.at));
+    // 상태를 글로: n은 그 칸에서 지금 보여 주는 건수. 성공한 적이 없으면 건수를 말하지 않습니다.
+    const label = (s, n) => s.state === 'never' ? '미연결' : s.state === 'ok' ? `${n}건` : s.state === 'stale' ? `${n}건 (${age(s.okAt, now)} 전 기준)`
+      : (s.state === 'reauth' ? '재인증 필요' : '수집 실패') + (s.okAt ? ` (${fmt(s.okAt)} 기준 ${n}건)` : '');
+    const bad = s => !['ok', 'never'].includes(s.state);
+    const of = k => Object.values(st).filter(s => s.kind === k);
+    return { st, rows, label, bad, of, CH };
+  }
+  g.DashModel = { feed, build, bizDays, age, fmt, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);
