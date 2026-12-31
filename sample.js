@@ -60,5 +60,10 @@ window.DASH_SAMPLE = function (now) {
     fin('coupang_fast', '세종무역', 3, { amount: 2100000 }), fin('coupang_fast', '넥스트컴퍼니', 3, { amount: 900000 }), fin('coupang_fast', '보다기획', 3, { amount: 0 }),
     fin('coupang_due', '세종무역', 3, { amount: 1800000, rows: [{ d: day(-4), f: day(30), t: day(24), r: 70, a: 1100000 }, { d: day(-20), f: day(6), t: day(0), r: 70, a: 700000 }] }), fin('coupang_due', '넥스트컴퍼니', 3, { amount: 400000, rows: [{ d: day(-5), f: day(30), t: day(24), r: 70, a: 400000 }] }), fin('coupang_due', '보다기획', 3, { amount: 0, rows: [] }), fin('coupang_due', '모아몰', 3, { amount: 0, rows: [] }),
     fin('shinhan', '보다기획', 1, { amount: 700000 }), fin('meta', 'foundmare', .1, { day: day(0), rs: 1400, rc: 1400, rcAt: ago(3), bal: 180, lim: 300, sets, tx: [], tot: { [day(0)]: 21 } })];
-  return { deposits, finance, raw: { now, orders, stock, incoming, gtk }, gtkState: { ok: true, last_ok_at: ago(0, 1), count: 3 }, feed, todos };
+  const loan = (id, lender, n, amount, x = {}) => ({ id, lender, company: '유일기획', payer: lender, paid_on: day(n), from_on: day(n), amount, rate: .12, closed_on: null, cuts: [], unsure: null, note: '', ...x });
+  const extra = { memos: [{ id: 2, body: '샘플 촬영 일정 확인', created_at: ago(1) }, { id: 1, body: '포장 박스 200개 주문\n크기는 지난번과 같게', created_at: ago(4) }],
+    loans: [loan('l1', '김대여', 400, 10000000), loan('l2', '김대여', 90, 5000000), loan('l3', '이차입', 300, 8000000, { from_on: day(100) }), loan('l4', '이차입', 700, 3000000, { closed_on: day(500) }), loan('l5', '박투자', 200, 4000000, { cuts: [{ on: day(50), amount: 1000000 }] }), loan('l6', '최확인', 150, 2000000, { unsure: '대출인지 확인 필요' })],
+    pays: [{ id: 'p1', lender: '이차입', paid_on: day(500), principal: 3000000, interest: 197260, note: '원금과 이자' }, { id: 'p2', lender: '이차입', paid_on: day(100), principal: 0, interest: 526027, note: '이자만' }],
+    corps: [{ name: '유일기획', sort: 1, biz_no: '000-00-00001', corp_no: '000000-0000001', account: '000-000000-00-001' }, { name: '보다기획', sort: 2, biz_no: '000-00-00002', corp_no: '000000-0000002', account: '000-000000-00-002' }, { name: '세종무역', sort: 3, biz_no: '000-00-00003', corp_no: '000000-0000003', account: null }] };
+  return { extra, deposits, finance, raw: { now, orders, stock, incoming, gtk }, gtkState: { ok: true, last_ok_at: ago(0, 1), count: 3 }, feed, todos };
 };

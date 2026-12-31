@@ -302,5 +302,22 @@
     const paid = card?.at ? (d.tx || []).filter(t => new Date(t.t) > new Date(card.at)).reduce((s, t) => s + t.a * d.rc, 0) : 0, left = card?.v == null || due == null ? null : card.v - paid - due;
     return { at: row.as_of, ok: row.ok, msg: row.message || '', fresh, day: d.day, sets, spend: fresh ? (d.tot?.[d.day] || 0) * d.rs : null, bud, due, lim, left, paid, days: left == null || !bud ? null : left / bud, rs: d.rs, rc: d.rc, rcAt: d.rcAt || null, old: now - new Date(row.as_of) > 3 * 36e5 };
   }
-  g.DashModel = { funds, ads, deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  // 대출금: 연이율 ÷ 365 × 지난 날 수(단리). 입금한 날은 세지 않습니다. 원금이 줄어든 날부터는 남은 원금으로 셉니다.
+  const gap = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+  function loans(rows, now) {
+    const today = dayKey(now), out = [];
+    for (const r of [...rows].sort((a, b) => a.paid_on < b.paid_on ? -1 : a.paid_on > b.paid_on ? 1 : b.amount - a.amount)) {
+      let left = +r.amount, from = r.from_on, sum = 0; const rate = +r.rate, open = !r.closed_on;
+      if (open) {
+        for (const c of [...(r.cuts || [])].sort((a, b) => a.on < b.on ? -1 : 1)) { if (c.on > today) break; if (c.on > from) { sum += left * rate * gap(from, c.on) / 365; from = c.on; } left -= +c.amount; }
+        sum += left * rate * Math.max(0, gap(from, today)) / 365;
+      } else left = 0;
+      const x = { ...r, amount: +r.amount, open, left, days: open ? Math.max(0, gap(r.from_on, today)) : 0, due: Math.round(sum), day: left * rate / 365 };
+      let l = out.find(y => y.who === r.lender); if (!l) out.push(l = { who: r.lender, list: [], left: 0, due: 0, day: 0, unsure: '' });
+      l.list.push(x); l.left += x.left; l.due += x.due; l.day += x.day; if (open && r.unsure) l.unsure = r.unsure;
+    }
+    const add = l => l.reduce((t, x) => ({ left: t.left + x.left, due: t.due + x.due, day: t.day + x.day }), { left: 0, due: 0, day: 0 });
+    return { today, list: out, sum: add(out.filter(l => !l.unsure)), ask: add(out.filter(l => l.unsure)) };   // 확인이 필요한 사람은 합계에 섞지 않는다
+  }
+  g.DashModel = { loans, funds, ads, deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

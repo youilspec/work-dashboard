@@ -175,8 +175,8 @@ dd .amt{font-size:17px;letter-spacing:-.02em}dd .amt+small{display:block}dd smal
 .now{font-size:13px}.now small,.now .sub{font-size:12px}
 .hi{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin-bottom:12px}.hi h1{font-size:19px}.hi p{font-size:12.5px}
 .say{display:flex;flex-wrap:wrap;gap:2px 12px}.say a{color:var(--ink);text-decoration:none}.say a:hover{text-decoration:underline;text-underline-offset:4px}.say b{margin-left:2px}
-.home{display:grid;gap:10px;align-items:stretch;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"sales orders money todo" "stock china ads todo"}
-.c-sales{grid-area:sales}.c-orders{grid-area:orders}.c-money{grid-area:money}.c-todo{grid-area:todo}.c-stock{grid-area:stock}.c-china{grid-area:china}.c-ads{grid-area:ads}.solo{display:block;margin-bottom:10px}
+.home{display:grid;gap:10px;align-items:stretch;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"sales orders money todo" "stock china ads todo" "corp corp loan memo"}
+.c-sales{grid-area:sales}.c-orders{grid-area:orders}.c-money{grid-area:money}.c-todo{grid-area:todo}.c-stock{grid-area:stock}.c-china{grid-area:china}.c-ads{grid-area:ads}.c-memo{grid-area:memo}.c-loan{grid-area:loan}.c-corp{grid-area:corp}.solo{display:block;margin-bottom:10px}
 .home .card{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .home h2{font-size:13px;line-height:20px;min-height:20px;margin:0 0 8px;gap:6px}.home h2 a:first-child,.home h2 .cnt,.home h2 .cover{flex:none}
 .home .go{width:20px;height:20px;background:none;opacity:.5}.home .go svg{width:12px;height:12px}.home .go:hover{background:none;color:inherit!important;opacity:1}
@@ -206,15 +206,23 @@ dd .amt{font-size:17px;letter-spacing:-.02em}dd .amt+small{display:block}dd smal
 .open:hover strong,.sk:hover strong,.tl:hover strong{text-decoration:underline;text-underline-offset:3px}
 .home .td{flex:1 1 32px;min-height:32px;max-height:42px;padding:0;gap:8px;grid-template-columns:minmax(0,1fr) auto auto}.home .td strong{display:block;font-size:12.5px;white-space:nowrap;text-overflow:ellipsis}.home .td .open{overflow:hidden}
 .home .due{min-height:24px;padding:0 4px;font-size:11.5px}.home .due.hot{padding:0 7px}.home .due svg{width:13px;height:13px;opacity:.55}.home .sts{field-sizing:content;width:auto;min-width:0;padding:2px 0;font-size:11.5px;border:0;border-radius:0;background:none;color:var(--sub)}.home .s-doing{color:var(--ink);font-weight:600}
-@media (max-width:1499px){.home{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"sales orders todo" "money ads todo" "stock china china"}}
-@media (max-width:1119px),(orientation:portrait) and (min-height:1400px){.home{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"sales orders" "todo money" "todo ads" "stock china"}.k4{grid-template-columns:repeat(2,minmax(0,1fr))}nav b.logo,nav time span{display:none}.menu{margin:0;flex:1}nav a{padding:0 10px}}
+/* 메모, 대출금, 법인 정보 */
+#memo{display:flex;gap:6px;margin-bottom:6px}#memo textarea{flex:1;margin:0;height:34px;min-height:34px;padding:6px 11px;font-size:12.5px;line-height:20px;border-radius:11px;resize:none;field-sizing:content;max-height:120px;background:var(--soft)}#memo .btn{min-height:34px;padding:0 13px;font-size:12.5px;border-radius:11px}
+.c-memo .list{overflow:auto!important;max-height:190px}.me{display:grid;grid-template-columns:minmax(0,1fr) auto 24px;gap:8px;align-items:start;padding:7px 0;font-size:12.5px;line-height:1.45}.me p{white-space:pre-wrap;margin:0}.me small{font-size:11px;line-height:18px}.me button{width:24px;height:20px;display:grid;place-items:center;color:var(--sub);border-radius:7px}.me button:hover{background:var(--hot-bg);color:var(--hot)}
+.lr{flex:1 0 30px;max-height:42px;display:grid;grid-template-columns:auto minmax(0,1fr) 84px 78px;gap:6px;align-items:center;color:inherit;text-decoration:none;font-size:12.5px}.lr>:nth-child(n+3){text-align:right;white-space:nowrap}.lr strong{font-weight:500}.lr small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lr b{font-weight:500}.lr.tot b,.lr.tot strong{font-weight:600}.lr.tot small{color:var(--sub);font-weight:400}.lr.h{flex:none;height:18px;font-size:10.5px}a.lr:hover strong{text-decoration:underline;text-underline-offset:3px}.c-loan .list{border-top:1px solid var(--line)}
+.co{display:grid;gap:14px}.co>div{padding:14px 16px;background:var(--soft);border-radius:14px}.co strong{display:block;margin-bottom:4px}.co p{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0;min-height:32px}.co small{white-space:nowrap}.cp{white-space:nowrap;border-radius:7px;padding:2px 6px;margin-right:-6px}.cp:hover{background:var(--line)}
+.home .co{flex:1;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;align-items:start}.home .co>div{background:none;border-radius:0;padding:0 18px;border-left:1px solid var(--line)}.home .co>div:first-child{padding-left:0;border:0}.home .co>div:last-child{padding-right:0}.home .co strong{font-size:13px}.home .co p{display:block;padding:5px 0}.home .co small{display:block;font-size:11px;line-height:1.35}.home .cp{font-size:14px;letter-spacing:-.01em;padding:1px 6px;margin:0 -6px}
+@media (max-width:1499px){.home{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"sales orders todo" "money ads todo" "stock china china" "loan corp corp" "memo memo memo"}}
+@media (max-width:1119px),(orientation:portrait) and (min-height:1400px){.home{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"sales orders" "todo money" "todo ads" "stock china" "loan memo" "corp corp"}.k4{grid-template-columns:repeat(2,minmax(0,1fr))}nav b.logo,nav time span{display:none}.menu{margin:0;flex:1}nav a{padding:0 10px}}
 @media (max-width:700px){
-.now{font-size:14px}.home{display:flex;flex-direction:column}.c-sales{order:1}.c-orders{order:2}.c-todo{order:3}.c-money{order:4}.c-ads{order:5}.c-stock{order:6}.c-china{order:7}
+.now{font-size:14px}.home{display:flex;flex-direction:column}.c-sales{order:1}.c-orders{order:2}.c-todo{order:3}.c-money{order:4}.c-ads{order:5}.c-stock{order:6}.c-china{order:7}.c-memo{order:3}.c-loan{order:8}.c-corp{order:9}
 .home h2{font-size:14px}.home .go{width:32px;height:32px;margin:-6px -8px -6px auto}.home .bars{height:86px;flex:none}
 .home .td{min-height:46px;max-height:none}.home .td strong,.mr,.home .tn strong{font-size:13.5px}.home .due{min-height:40px}.home .due svg{width:16px;height:16px}.home .sts{font-size:16px;height:40px;zoom:.8;border-radius:0}.home .td .open{min-height:40px}
 .mr{min-height:46px}.mx>div{min-height:42px}.mx a{line-height:32px;border-radius:16px;min-width:40px;font-size:14px}.home .sk{min-height:46px;grid-template-columns:minmax(0,1fr) 22% 34px;padding:0}.home .sk .meter{grid-column:auto;grid-row:auto}.home .tl{min-height:42px;grid-template-columns:minmax(0,1fr) 38%}.home .ax em:nth-child(2){display:none}.ar{min-height:38px;max-height:none;font-size:12.5px;gap:7px}
 .dep{padding:6px 0}.dep .open{grid-template-columns:minmax(0,1fr) auto;gap:0 10px}.dep small{grid-column:1/-1}.ok{width:40px;height:40px}
-.k4 .v{font-size:20px}}
+.k4 .v{font-size:20px}
+#memo textarea{font-size:16px;height:44px;min-height:44px;padding:11px 12px;line-height:20px}#memo .btn{min-height:44px;font-size:14px}.me{font-size:14px;grid-template-columns:minmax(0,1fr) auto 40px;align-items:center}.me button{width:40px;height:40px}.c-memo .list{max-height:320px}.lr{min-height:42px;font-size:13.5px;grid-template-columns:auto minmax(0,1fr) 92px 84px}
+.home .co{grid-template-columns:minmax(0,1fr)}.home .co>div{border:0;border-top:1px solid var(--line);padding:10px 0}.home .co>div:first-child{border:0;padding-top:0}.home .co p{display:flex;min-height:40px;padding:0}.home .co small{font-size:13px}.home .cp{font-size:15px;min-height:40px}}
 .v-setup>section{background:var(--bg);border-radius:14px;padding:18px 22px;margin-top:14px}.v-setup .btn:not(.main){background:var(--soft)}
 dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1) - 24px)}
 </style>
@@ -243,9 +251,9 @@ dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1) - 24px)}
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="model.js?v=mini-3"></script>
-<script src="sample.js?v=mini-3"></script>
+<script src="model.js?v=note-1"></script>
+<script src="sample.js?v=note-1"></script>
 <script>if(window.DASH_CONFIG&&DASH_CONFIG.supabaseUrl)document.write('<script src="vendor/supabase.js"><\/script>')</script>
-<script src="app.js?v=mini-3"></script>
+<script src="app.js?v=note-1"></script>
 </body>
 </html>

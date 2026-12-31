@@ -9,7 +9,7 @@ const won1 = n => (+n).toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 let sb = null, user = null, m = null, Q = [], FD = M.feed([], [], new Date()), T = [], TR = [], TS = null, touched = 0, shown = 50, info = {}, qi = {}, pend = null, find = '', TX = {};
 const done = new Set();
 const F = { orders: '전체', claims: '전체', ask: '전체', ch: '전체', todo: '전체', stock: '전체', sales: 14, ads: 7 };
-const V = { today: '오늘', sales: '매출', ads: '광고', money: '자금', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소, 반품, 교환', stock: '재고', china: '중국 구매', todo: '할 일', setup: '설정' };
+const V = { today: '오늘', sales: '매출', ads: '광고', money: '자금', loan: '대출금', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소, 반품, 교환', stock: '재고', china: '중국 구매', todo: '할 일', setup: '설정' };
 const CS = ['접수', '수거 중', '검수', '환불'], GS = ['신청', '구매 완료', '중국 창고 입고', '출고·통관', '국내 배송'], GK = ['신청', '중국 내 배송', '중국 창고 검수', '한국으로 출고', '한국 입고'];
 const cur = () => V[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
 const live = (a, f) => a.filter(x => !done.has(f(x)));
@@ -20,6 +20,8 @@ const etaT = d => d ? `${+d.slice(5, 7)}.${+d.slice(8)} (${'일월화수목금�
 let GT = null;   // GTK 마지막 수집 상태
 let DS = null;   // 통장 입금(페이액션 실패 건) 마지막 수집 상태
 let FN = null, AD = null;   // 자금, 메타 광고. 읽지 못하면 null이고 금액을 쓰지 않습니다
+let MM = null, LN = null, LP = [], CO = null, memoT = '';   // 메모, 대출금, 갚은 내역, 법인 정보. 읽지 못하면 null
+const setLoan = (rows, pays) => { LN = rows && M.loans(rows, m.now); LP = pays || []; };
 const setFin = rows => { FN = rows && M.funds(rows, m.now); AD = rows && M.ads(rows.find(r => r.source === 'meta'), FN.shinhan.list[0], m.now); };
 const depBad = () => !DS?.last_ok_at ? '통장 입금 내역을 아직 받지 못함' : !DS.ok ? `통장 입금 수집 실패: ${DS.message || '사유 없음'} (${M.fmt(DS.last_ok_at)} 내용)` : Date.now() - Date.parse(DS.last_ok_at) > 20 * 36e5 ? `통장 입금 내역이 ${M.fmt(DS.last_ok_at)} 이후 갱신되지 않음` : '';
 const dS = d => `${+d.slice(5, 7)}.${+d.slice(8)}`;
@@ -93,7 +95,7 @@ function inquiryAlert() {
 
 // ---- 데이터 불러오기
 async function load() {
-  if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); m.X = M.deposits(s.deposits, m.D, m.now); DS = { ok: true, last_ok_at: m.now.toISOString() }; GT = s.gtkState || null; FD = M.feed(s.feed.items, s.feed.states, m.now); TX = s.feed.texts; TR = s.todos; T = M.todos(TR, m.now); TS = { ok: true, last_ok_at: m.now.toISOString() }; setFin(s.finance); return; }
+  if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); m.X = M.deposits(s.deposits, m.D, m.now); DS = { ok: true, last_ok_at: m.now.toISOString() }; GT = s.gtkState || null; FD = M.feed(s.feed.items, s.feed.states, m.now); TX = s.feed.texts; TR = s.todos; T = M.todos(TR, m.now); TS = { ok: true, last_ok_at: m.now.toISOString() }; setFin(s.finance); MM = MM || s.extra.memos; setLoan(s.extra.loans, s.extra.pays); CO = s.extra.corps; return; }
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
   const all = async q => { const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await q().range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; } };
   const one = async q => { const { data, error } = await q; if (error) throw error; return data; };
@@ -113,6 +115,9 @@ async function load() {
   m.X = [];
   try { const [rows, ds] = await Promise.all([all(() => sb.from('deposits').select('*').order('id')), one(sb.from('deposit_state').select('*'))]); m.X = M.deposits(rows, m.D, m.now); DS = ds[0] || null; } catch { DS = null; }
   try { setFin(await one(sb.from('finance').select('*'))); } catch { setFin(null); }
+  try { MM = await one(sb.from('memos').select('*').order('created_at', { ascending: false }).order('id', { ascending: false })); } catch { MM = null; }
+  try { const [rows, pays] = await Promise.all([one(sb.from('loans').select('*')), one(sb.from('loan_pays').select('*').order('paid_on', { ascending: false }))]); setLoan(rows, pays); } catch { setLoan(null); }
+  try { CO = await one(sb.from('corps').select('*').order('sort')); } catch { CO = null; }
   // 슬랙 할 일. 끝난 것은 최근 2주만 읽습니다. 읽지 못하면 0건이 아니라 확인 불가로 둡니다.
   try { const [rows, ts] = await Promise.all([all(() => sb.from('todos').select('*').or('done_at.is.null,done_at.gte.' + new Date(Date.now() - 14 * 864e5).toISOString()).order('id')), one(sb.from('todo_state').select('*'))]); TR = rows; T = M.todos(TR, m.now); TS = ts[0] || null; }
   catch { T = TR = []; TS = { ok: false, message: '할 일을 불러오지 못함' }; }
@@ -274,6 +279,16 @@ const n2 = v => v == null ? '<span class="sub">-</span>' : v.toFixed(2);
 const poas_ = v => v != null && v < 1 ? `<span class="hot">${v.toFixed(2)}</span>` : n2(v);
 const adWhen = () => !AD ? '' : `${AD.ok ? '' : '최근 수집 실패, '}${at_(AD.at)} 기준`;
 const kpi = (t, v, body = '') => `<section class="card"><small>${t}</small><p class="v">${v}</p>${body}</section>`;
+// ---- 메모, 대출금, 법인 정보
+const X_ = '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.500 2.500l7 7M9.500 2.500l-7 7"/></svg>';
+const memoCard = () => `<section class="card pan c-memo" aria-label="메모"><h2>메모${MM?.length ? `<span class="cnt">${MM.length}</span>` : ''}</h2><form id="memo"><textarea id="memo-t" rows="1" maxlength="2000" aria-label="새 메모" placeholder="메모를 적고 Enter">${e(memoT)}</textarea><button class="btn main">추가</button></form>
+<div class="list">${!MM ? '<p class="none hot">메모를 불러오지 못했습니다.</p>' : MM.map(x => `<div class="me"><p>${e(x.body)}</p><small>${dS(M.dayKey(x.created_at))}</small><button data-memodel="${x.id}" aria-label="메모 삭제: ${e(x.body.slice(0, 40))}" title="삭제">${X_}</button></div>`).join('') || '<p class="none">적어 둔 메모가 없습니다.</p>'}</div></section>`;
+const loanRow = (t, l, note, cls = '') => `<a class="lr${cls}" href="#loan"><strong>${e(t)}</strong>${note ? `<small class="hot">${e(note)}</small>` : '<span></span>'}<b>${won(l.left)}</b><b>${won(l.due)}</b></a>`;
+const loanCard = () => `<section class="card pan c-loan" aria-label="대출금"><h2><a href="#loan">대출금</a>${LN ? `<small class="scope">연 12%, ${dS(LN.today)}까지</small>` : ''}<a class="go" href="#loan" aria-label="대출금 자세히">${GO}</a></h2>${!LN ? '<p class="none hot">대출금을 불러오지 못했습니다.</p>' : !LN.list.length ? '<p class="none">등록된 대출금이 없습니다.</p>' :
+  `<div class="lr h sub"><span></span><span></span><span>남은 원금</span><span>쌓인 이자</span></div><div class="list">${LN.list.map(l => loanRow(l.who, l, l.unsure ? '확인 필요' : '')).join('')}${loanRow('합계', LN.sum, LN.ask.left ? '확인 필요 제외' : '', ' tot')}</div>`}</section>`;
+const copy_ = (v, what) => v ? `<button class="cp" data-copy="${e(v)}" title="${e(what)} 복사">${e(v)}</button>` : '<span class="sub">확인 전</span>';
+const corpT = () => !CO ? '<p class="none hot">법인 정보를 불러오지 못했습니다.</p>' : !CO.length ? '<p class="none">등록된 법인이 없습니다.</p>' : `<div class="co">${CO.map(c => `<div><strong>${e(c.name)}</strong>${[['사업자번호', c.biz_no], ['법인등록번호', c.corp_no], ['기업은행 계좌', c.account]].map(([t, v]) => `<p><small>${t}</small>${copy_(v, `${c.name} ${t}`)}</p>`).join('')}</div>`).join('')}</div>`;
+const corpCard = () => `<section class="card pan c-corp" aria-label="법인 정보"><h2>법인 정보<small class="scope">누르면 복사</small></h2>${corpT()}</section>`;
 const S = {
 // 오늘: 위는 매출과 바로 처리할 일, 아래 왼쪽은 재고와 입고 계획, 오른쪽은 할 일. 요약만 두고 상세는 각 메뉴에 둡니다.
 today() {
@@ -304,6 +319,9 @@ ${card('todo', '할 일', `<div class="list">${few(tl, 12, 'todo', x => `<div cl
 ${card('ads', '광고', AD ? `<div class="g2">${adBox('오늘 지출', AD.spend, AD.bud, '오늘 쓴 광고비 / 하루 예산')}${adBox('결제예정', AD.due, AD.lim, '아직 청구되지 않은 광고비 / 최근 카드 결제액')}</div><div class="ar h sub"><span></span><span>ROAS</span><span>POAS*</span><span>건당비용</span><span>전환</span></div><div class="list">${few(AD.sets, 8, 'ads', adRow) || none('집행 중인 광고세트가 없습니다.')}</div>` : none(FN ? '아직 광고 자료를 받은 적이 없습니다.' : '광고 자료를 불러오지 못했습니다.'), { n: AD ? AD.sets.length : '', x: AD ? `<small class="scope${!AD.ok || AD.old ? ' hot' : ''}" title="${adWhen()}">${!AD.ok || AD.old ? adWhen() : '최근 7일, *추정'}</small>` : '' })}
 ${card('stock', '재고 주문', `<div class="list">${few(ps, 8, 'stock', stk) || none(!Object.keys(m.P).length ? '설정에서 재고 파일을 올려 주세요.' : unk ? `재고를 몰라 계산하지 못한 상품 ${unk}개` : '더 주문할 상품이 없습니다.')}${ps.length && unk ? none(`재고를 몰라 계산하지 못한 상품 ${unk}개`) : ''}</div>`, { x: coverSel(1) })}
 ${card('china', '중국에서 오는 중', `<div class="list">${m.G.length ? arrivals(m.G.slice(0, 8), new Set(ps), 1) + few(m.G.slice(8), 0, 'china', () => '') : none('입고 예정이 없습니다.')}</div>`, { n: m.G.length, x: gtkBad() ? `<small class="scope hot" title="${e(gtkBad())}">${e(gtkBad())}</small>` : '' })}
+${memoCard()}
+${loanCard()}
+${corpCard()}
 </div>`; },
 sales() {
   const n = F.sales, a = m.days.slice(-n), pv = m.days.slice(-2 * n, -n), t = a.reduce((s, d) => s + d.t, 0), pt = pv.length === n ? pv.reduce((s, d) => s + d.t, 0) : 0, df = pt ? Math.round((t / pt - 1) * 100) : null;
@@ -337,6 +355,15 @@ money() {
 <section class="card"><h2>쿠팡에서 받을 돈</h2>${table(['계정', '#빠른인출가능금액', '#확인한 시각', '#정산예정금액', '#확인한 시각'], [...f.coupang_due.list.map(x => { const q = get('coupang_fast', x.key); return [`<strong>${x.key}</strong>`, !q || q.v == null ? num(null) : won(q.v), q ? chk(q) : '<span class="sub">셀러월렛 안 씀</span>', x.v == null ? num(null) : won(x.v), chk(x)]; }), ['<strong>합계</strong>', sum('coupang_fast'), '', sum('coupang_due'), '']])}</section></div>
 <section><div class="head"><h2>정산 들어오는 날</h2></div>${table(['정산일', '계정', '판매 기간', '#들어올 금액'], f.pay.map(r => [`<strong>${etaT(r.d)}</strong>`, r.key, r.f ? `${r.f === r.t ? dS(r.f) : `${dS(r.f)}~${dS(r.t)}`}${r.r && r.r < 100 ? ` <span class="sub">판매금의 ${r.r}%</span>` : ''}` : '판매자배송', won(r.a)]), f.coupang_due.miss.length === f.coupang_due.list.length ? '아직 쿠팡 정산 자료를 받은 적이 없습니다.' : '들어올 정산금이 없습니다.')}</section>` +
   why('금액 기준', Object.values(FUND).map(([t, d]) => `<p><b>${t}</b>${d}</p>`).join('')); },
+loan() {
+  if (!LN) return top_('대출금', '연 12% 기준') + '<p class="empty">대출금을 불러오지 못했습니다.</p>';
+  const s = LN.sum, d_ = d => `${d.slice(2, 4)}.${+d.slice(5, 7)}.${+d.slice(8)}`;
+  return top_('대출금', `연 12% 기준, ${etaT(LN.today)}까지 쌓인 이자입니다. 매일 0시가 지나면 하루치가 더해집니다`) +
+`<div class="k4">${kpi('남은 원금', won_(s.left), LN.ask.left ? `<small>확인 필요 ${won(LN.ask.left)}원은 뺐습니다</small>` : '')}${kpi('오늘까지 이자', won_(s.due), LN.ask.left ? `<small>확인 필요 ${won(LN.ask.due)}원은 뺐습니다</small>` : '')}${kpi('원금과 이자', won_(s.left + s.due))}${kpi('하루에 늘어나는 이자', won_(s.day), `<small>30일이면 ${won(s.day * 30)}원</small>`)}</div>` +
+  LN.list.map(l => `<section><div class="head"><h2>${e(l.who)}${l.unsure ? ` <span class="bd b-hot">확인 필요</span>` : ''}</h2><p class="sub">남은 원금 <b>${won(l.left)}원</b>, 오늘까지 이자 <b>${won(l.due)}원</b></p></div>${l.unsure ? `<p class="note hot">${e(l.unsure)}</p>` : ''}` +
+    table(['입금일', '입금자', '받은 법인', '#입금액', '#남은 원금', '이자 계산', '#오늘까지 이자'], l.list.map(x => [`<strong>${d_(x.paid_on)}</strong>`, e(x.payer), e(x.company), won(x.amount), x.open ? won(x.left) : `<span class="sub">${d_(x.closed_on)} 상환</span>`, x.open ? `${d_(x.from_on)}부터 ${x.days}일${x.note ? `<small>${e(x.note)}</small>` : ''}` : `<span class="sub">${e(x.note || '끝남')}</span>`, x.open ? `<strong>${won(x.due)}</strong>` : num(null)])) + '</section>').join('') +
+`<section><div class="head"><h2>갚거나 이자를 준 내역</h2></div>${table(['날짜', '받은 사람', '#원금', '#이자', '내용'], LP.map(p => [`<strong>${d_(p.paid_on)}</strong>`, e(p.lender), p.principal ? won(p.principal) : num(null), p.interest ? won(p.interest) : num(null), e(p.note)]), '아직 갚거나 이자를 준 내역이 없습니다.')}</section>` +
+  why('계산 기준', '<p>남은 원금 × 연 12% ÷ 365 × 지난 날 수입니다. 이자에 이자를 붙이지 않습니다. 입금한 날은 세지 않습니다.</p><p>이미 이자를 준 건은 준 날 다음부터 셉니다. 원금 일부가 빠진 건은 빠진 날부터 남은 원금으로 셉니다.</p><p>날짜가 바뀌면 이자는 저절로 늘어나지만, 새 입금과 상환은 통장에서 자동으로 가져오지 않습니다.</p>'); },
 deposit() { const w = m.D.length; return top_('입금확인', `이름이나 금액이 맞지 않아 자동으로 확인되지 않은 입금만 보여 줍니다${DS?.last_ok_at ? `, ${M.fmt(DS.last_ok_at)} 확인` : ''}`) + (depBad() ? `<p class="note hot">${e(depBad())}</p>` : '') +
   table(['주문자', '입금자', '상품', '#구매금액 / 입금액', '확인할 것', '#입금 시각', ''], depRows().map(d => [open_('d' + d.id, d.who), d.kind === 'name' ? `<strong class="hot">${e(d.by)}</strong>` : e(d.by), e(d.names.map(nm).join(', ')), payT(d), `<span class="hot">${e(d.why)}</span>`, M.fmt(d.paid), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), depBad() ? '확인된 입금 오류는 없지만 최신 내역이 아닙니다.' : '맞지 않는 입금이 없습니다.') +
   (w ? `<p class="sub">아직 입금하지 않은 무통장 주문은 여기에 나오지 않습니다. <button class="link" data-to="orders" data-v="입금전">주문·배송에서 보기</button></p>` : '') +
@@ -436,7 +463,7 @@ function fit() {
 function draw(keep) {
   const v = cur(); $('#app').hidden = false; $('#login').hidden = true;
   $('#nav').innerHTML = '<b class="logo">업무 대시보드</b><div class="menu">' + Object.entries(V).map(([k, n]) => { const c = badge[k]?.(); return `<a href="#${k}" title="${n}"${k === v ? ' aria-current="page"' : ''}><span>${n}</span>${c ? `<em${ACT.includes(k) ? ' class="act"' : ''}>${c}</em>` : ''}</a>`; }).join('') +
-    `</div><time><span>${LIVE ? '' : '예시, '}${M.fmt(m.now).split(' ')[1]} 기준</span><button class="ic" data-re title="새로고침" aria-label="새로고침"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" aria-hidden="true"><path d="M13 8a5 5 0 11-1.500-3.500M13 2.500v2.700h-2.700"/></svg></button></time>`;
+    `</div><time><span>${LIVE ? '' : '예시, '}${M.fmt(m.now).split(' ')[1]} 기준</span><button class="ic" data-open="corp" title="법인 정보" aria-label="법인 정보"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13.500V3h6.500v10.500M9.500 6.500H13v7M2 13.500h12M5.200 5.500h2M5.200 8h2M5.200 10.500h2"/></svg></button><button class="ic" data-re title="새로고침" aria-label="새로고침"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" aria-hidden="true"><path d="M13 8a5 5 0 11-1.500-3.500M13 2.500v2.700h-2.700"/></svg></button></time>`;
   showSyncAlert();
   $('#view').className = v === 'today' ? 'now' : 'v-' + v;
   $('#view').innerHTML = S[v]() + (LIVE ? '' : '<p class="sample">주문, 금액, 이름, 재고, 광고는 모두 예시입니다.</p>');
@@ -444,6 +471,7 @@ function draw(keep) {
   if (!keep) { scrollTo(0, 0); $('#nav [aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' }); }
 }
 function detail(id) {
+  if (id === 'corp') { $('#dlg').innerHTML = `<header><h2 id="dt">법인 정보</h2><button class="btn" data-close>닫기</button></header>${corpT()}<p class="sub">번호를 누르면 복사됩니다.</p>`; if (!$('#dlg').open) $('#dlg').showModal(); return; }
   let t, b = '', rows = [], to = '', k = id[0], key = id.slice(1), fin = true, later = null, acts = '', foot = '';
   const pRows = p => [['재고', m.P[p].stock == null ? '재고 파일에 없는 상품' : `${m.P[p].stock}개, 발송할 주문 ${m.need(p)}개`], ...(m.inc(p) ? [['입고 예정', `${etaG(m.inc(p))} ${m.incq(p)}개`]] : [])];
   const oRows = o => [['주문번호', o.oid], ['상품', `${nm(o.p)} ${o.q}개`], ['금액', `${won(o.sum)}원`], ['채널', o.ch], ...pRows(o.p)];
@@ -493,6 +521,12 @@ async function texts(q) {
 }
 let timer;
 function toast(t, undo) { const x = $('#toast'); x.innerHTML = `<span>${e(t)}</span>${undo ? `<button data-undo="${e(undo)}">되돌리기</button>` : ''}`; x.hidden = false; clearTimeout(timer); timer = setTimeout(() => x.hidden = true, 7000); }
+// 저장이 끝난 메모만 목록에 넣습니다.
+async function addMemo(body, at) {
+  let x = { id: 'n' + Date.now(), body, created_at: at || new Date().toISOString() };
+  if (LIVE) { const { data, error } = await sb.from('memos').insert(at ? { body, created_at: at } : { body }).select().single(); if (error) throw error; x = data; }
+  MM = [x, ...(MM || [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)); draw(1);
+}
 const fail = err => toast('문제가 생겼습니다: ' + (err?.message || err));
 async function reload(keep) { try { await load(); draw(keep); } catch (err) { fail(err); } }
 async function fnErr(error) { try { const j = await error.context.json(); return j.error || error.message; } catch { return error.message; } }
@@ -509,6 +543,11 @@ document.addEventListener('click', async ev => {
     if (d.done) { await mark(d.done, true); $('#dlg').close(); draw(1); toast('처리한 것으로 표시했습니다.', d.done); }
     else if (d.undo) { await mark(d.undo, false); $('#toast').hidden = true; draw(1); }
     else if (d.open) detail(d.open);
+    else if (d.copy) { await navigator.clipboard.writeText(d.copy); const o = b.textContent; b.textContent = '복사했습니다'; setTimeout(() => { b.textContent = o; }, 1200); }
+    else if (d.memodel) { const x = MM.find(y => String(y.id) === d.memodel); if (!x) return; b.disabled = true;
+      if (LIVE) { const { data, error } = await sb.from('memos').delete().eq('id', x.id).select('id'); if (error) throw error; if (!data.length) toast('이미 지워진 메모입니다.'); }
+      MM = MM.filter(y => y !== x); draw(1); toast('메모를 지웠습니다.');
+      const u = document.createElement('button'); u.textContent = '되돌리기'; u.onclick = () => { $('#toast').hidden = true; addMemo(x.body, x.created_at).catch(fail); }; $('#toast').append(u); }
     else if (d.to) { F[d.to] = d.v; location.hash = d.to; }
     else if (d.f) { shown = 50; F[d.f] = ['sales', 'ads'].includes(d.f) ? +d.v : d.v; draw(1); }
     else if ('close' in d) $('#dlg').close();
@@ -583,12 +622,17 @@ document.addEventListener('change', async ev => { const t = ev.target;
       await setTodo(id, 'todo_due', { p_due: v }, () => ({ due_on: v, due_set: true }), v ? `마감일을 ${etaT(v)}로 정했습니다.` : '마감일을 지웠습니다.'); back('due', id); }
     else if (t.dataset.col) { pend.cols[t.dataset.col] = +t.value; $('#sprev').innerHTML = preview(); }
   } catch (err) { fail(err); } });
+// 메모는 Enter로 넣고 Shift+Enter로 줄을 바꿉니다. 한글을 조합하는 중의 Enter는 넘깁니다.
+document.addEventListener('keydown', ev => { if (ev.target.id === 'memo-t' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); ev.target.form.requestSubmit(); } });
 document.addEventListener('input', ev => { const t = ev.target;
+  if (t.id === 'memo-t') { memoT = t.value; return; }
   if (t.id === 'find') { find = t.value; draw(1); const f = $('#find'); f.focus(); f.setSelectionRange(find.length, find.length); }
   else if (t.id === 'spaste' && t.value.trim()) gotRows(t.value.split(/\r?\n/).map(l => l.split('\t'))); });
 document.addEventListener('submit', async ev => { ev.preventDefault();
   try {
-    if (ev.target.id === 'inc') { const name = $('#inc-name').value.trim(), p = Object.values(m.P).find(x => x.name === name);
+    if (ev.target.id === 'memo') { const v = $('#memo-t').value.trim(), b = ev.target.querySelector('button'); if (b.disabled) return; if (!v) { $('#memo-t').value = memoT = ''; return $('#memo-t').focus(); } b.disabled = true;
+      try { await addMemo(v); memoT = ''; draw(1); } finally { b.disabled = false; } $('#memo-t')?.focus({ preventScroll: true }); }
+    else if (ev.target.id === 'inc') { const name = $('#inc-name').value.trim(), p = Object.values(m.P).find(x => x.name === name);
       const { error } = await sb.from('incoming').insert({ code: p?.code || null, name, qty: +$('#inc-qty').value, eta: $('#inc-eta').value || null, note: $('#inc-note').value.trim() }); if (error) throw error; await reload(1); toast('입고 예정을 추가했습니다.'); }
     else if (ev.target.id === 'lform') { $('#lmsg').textContent = '확인 중'; const { error } = await sb.auth.signInWithPassword({ email: $('#lemail').value.trim(), password: $('#lpass').value }); if (error) $('#lmsg').textContent = '이메일이나 비밀번호가 맞지 않습니다.'; }
   } catch (err) { fail(err); } });
@@ -602,7 +646,7 @@ async function start() {
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
   const enter = async s => {
     user = s?.user || null;
-    if (!user) { lastSuccess = savedAt = m = null; connectError = ''; $('#app').hidden = true; $('#login').hidden = false; return; }
+    if (!user) { lastSuccess = savedAt = m = null; MM = LN = CO = null; LP = []; memoT = ''; $('#view').innerHTML = ''; if ($('#dlg').open) $('#dlg').close(); $('#dlg').innerHTML = ''; connectError = ''; $('#app').hidden = true; $('#login').hidden = false; return; }
     try {
       await load();
       const h = new URLSearchParams(location.search).get('cafe24');
