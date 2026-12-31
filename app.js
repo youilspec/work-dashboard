@@ -118,7 +118,7 @@ async function load() {
   try { MM = await one(sb.from('memos').select('*').order('created_at', { ascending: false }).order('id', { ascending: false })); } catch { MM = null; }
   try { const [rows, pays] = await Promise.all([one(sb.from('loans').select('*')), one(sb.from('loan_pays').select('*').order('paid_on', { ascending: false }))]); setLoan(rows, pays); } catch { setLoan(null); }
   try { CO = await one(sb.from('corps').select('*').order('sort')); } catch { CO = null; }
-  try { [DU, DK] = await Promise.all([one(sb.from('duties').select('*')), one(sb.from('duty_marks').select('*').eq('ym', M.dayKey(m.now).slice(0, 7)))]); DE = false; } catch { DU = []; DK = []; DE = true; }
+  try { [DU, DK] = await Promise.all([one(sb.from('duties').select('*')), one(sb.from('duty_marks').select('*'))]); DE = false; } catch { DU = []; DK = []; DE = true; }
   // 슬랙 할 일. 끝난 것은 최근 2주만 읽습니다. 읽지 못하면 0건이 아니라 확인 불가로 둡니다.
   try { const [rows, ts] = await Promise.all([all(() => sb.from('todos').select('*').or('done_at.is.null,done_at.gte.' + new Date(Date.now() - 14 * 864e5).toISOString()).order('id')), one(sb.from('todo_state').select('*'))]); TR = rows; setT(); TS = ts[0] || null; }
   catch { TR = []; setT(); TS = { ok: false, message: '할 일을 불러오지 못함' }; }
@@ -155,7 +155,7 @@ const okBtn = (id, t) => `<button class="ok" data-done="${e(id)}" aria-label="${
 const coverSel = short => `<label class="cover sub" title="추가주문 = 확보 기간과 도착 3주 동안 팔릴 양 - 남은 재고 - 오는 중"><select id="cover" aria-label="확보 기간">${[14, 21, 30, 45].map(n => `<option value="${n}"${n === cover ? ' selected' : ''}>${n}일분</option>`).join('')}</select> ${short ? '확보 기준' : '확보 기준으로 계산'}</label>`;
 // 할 일: 슬랙이 원본. 여기서 누른 완료와 되돌리기는 다음 수집 때 슬랙에도 반영됩니다.
 const SLACK = 'https://app.slack.com/client/T0C6T6JKU77/to-dos';
-// 매달 업무는 슬랙과 따로 두고, 해당 기간에만 맨 위에 붙입니다.
+// 매달 업무는 슬랙과 따로 두고, 시작일부터 완료할 때까지 맨 위에 붙입니다.
 const setT = () => { T = [...M.duties(DU, DK, m.now), ...M.todos(TR, m.now)]; };
 const todoL = () => T.filter(x => !x.done), todoOld = () => TS?.ok && Date.now() - Date.parse(TS.last_ok_at) > 90 * 6e4;
 const TST = { wait: '대기', doing: '진행중', hold: '보류', done: '완료' };
@@ -183,7 +183,7 @@ async function setDuty(x, on) {
   catch (err) { draw(1); throw err; }
   DK = DK.filter(k => !(k.duty_id === x.duty && k.ym === x.ym)); if (on) DK.push(mk);
   setT(); if ($('#dlg').open) $('#dlg').close(); draw(1);
-  toast(on ? '완료했습니다. 다음 달에 다시 뜹니다.' : '다시 할 일로 옮겼습니다.');
+  toast(on ? '완료했습니다. 다음 차례에 다시 뜹니다.' : '다시 할 일로 옮겼습니다.');
   if (on) { const b = document.createElement('button'); b.dataset.todo = x.id; b.dataset.on = ''; b.textContent = '되돌리기'; $('#toast').append(b); }
 }
 const markDone = on => r => on ? { done_at: new Date().toISOString(), done_by: 'dash', want: 'done' } : { done_at: null, done_by: null, want: 'open' };
@@ -513,7 +513,7 @@ function detail(id) {
     rows = [...f.list.map(x => [x.key, { html: `<strong class="amt">${x.v == null ? '확인 전' : won(x.v) + '원'}</strong>${x.at ? `<small class="${x.old ? 'hot' : 'sub'}">${M.fmt(x.at)} 확인</small>` : ''}${x.fail ? `<small class="hot">최근 확인 실패: ${e(x.fail)}</small>` : ''}` }]), ...(one ? [] : [['합계', { html: `<strong class="amt">${f.sum == null ? '-' : won(f.sum) + '원'}</strong>${f.sum == null ? '<small class="sub">확인 전인 곳이 있어 더하지 않았습니다</small>' : ''}` }]]),
       ...(key === 'shinhan' && AD?.left != null ? [['결제예정', won(AD.due) + '원'], ...(AD.paid ? [['확인 뒤 결제', won(AD.paid) + '원']] : []), ['결제 뒤', { html: pay_().replace('결제 뒤 ', '') + '원' }]] : [])];
     acts = `<a class="btn" href="#money">자금 화면에서 보기</a>`; }
-  else if (k === 't' && T.find(y => y.id === key)?.duty) { const x = T.find(y => y.id === key); t = x.title; b = x.body === x.title ? '' : x.body; fin = false; foot = `${x.when}에만 할 일 맨 위에 뜹니다. 완료하면 이번 달에는 사라지고 다음 달에 다시 뜹니다. 슬랙과는 관계없습니다.`;
+  else if (k === 't' && T.find(y => y.id === key)?.duty) { const x = T.find(y => y.id === key); t = x.title; b = x.body === x.title ? '' : x.body; fin = false; foot = `${x.when}에 할 일 맨 위에 뜨고, 완료를 누를 때까지 남습니다. 완료하면 다음 차례에 다시 뜹니다. 슬랙과는 관계없습니다.`;
     rows = [['상태', TST[x.st]], ['기간', `${x.when} (${x.left})`]]; acts = `<button class="btn${x.done ? '' : ' main'}" data-todo="${e(x.id)}" data-on="${x.done ? '' : 1}">${x.done ? '되돌리기' : '완료'}</button>`; }
   else if (k === 't') { const x = T.find(y => y.id === key); if (!x) return; t = x.title; b = x.body === x.title ? '' : x.body; to = '슬랙'; fin = false; foot = '완료하면 여기서 바로 빠지고, 다음 수집 때 슬랙에서도 완료됩니다. 마감일과 나머지 상태는 이 대시보드에만 저장됩니다.';
     rows = [['상태', { html: stSel(x) }], ['마감일', { html: dueBox(x, 1) + (x.due ? '<button class="link" data-nodue="' + e(x.id) + '">지우기</button>' : '') }], ['등록', M.fmt(x.at)], ...(x.done ? [['완료', `${M.fmt(x.done)}, ${x.by === 'dash' ? '대시보드' : '슬랙'}에서`]] : [])];
