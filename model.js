@@ -281,7 +281,7 @@
     for (const r of rows || []) {
       if (r.active === false) continue;
       const since = r.since || cur + '-01', one = r.from_day === r.to_day;
-      for (let ym = since.slice(0, 7), i = 0; ym <= cur && i < 60; ym = next(ym), i++) {
+      for (let ym = since.slice(0, 7), i = 0; ym <= cur && i < 1200; ym = next(ym), i++) {
         const last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5), 0)).getUTCDate(), end = Math.min(r.to_day, last), day = n => `${ym}-${String(n).padStart(2, '0')}`, due = day(end);
         const k = (marks || []).find(x => x.duty_id === r.id && x.ym === ym), late = Math.round((Date.parse(today) - Date.parse(due)) / DAY);
         if (due < since || today < day(r.from_day) || (k && late > 0 && dayKey(k.done_at) !== today)) continue;
