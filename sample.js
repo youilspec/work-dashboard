@@ -54,7 +54,7 @@ window.DASH_SAMPLE = function (now) {
   const gtk = [gk(1, '19126', '노엘 숄더백 다크브라운', { ordered: 60, qty: 60, status: '입고대기', tracking: '예시', applied_at: ago(4) }), gk(2, '19129', '루나 하프문백 브라운', { ordered: 50, qty: 44, bad: 6, status: '검수완료', wh_in_at: ago(3), applied_at: ago(9) }),
     gk(3, '19126', '노엘 숄더백 다크브라운', { ordered: 40, qty: 34, bad: 6, status: '출고완료', applied_at: ago(30), wh_in_at: ago(24), shipped_on: ago(19).slice(0, 10), received_at: ago(18), received_by: 'auto' })];
   const fin = (source, key, h, data) => ({ source, key, ok: true, ran_at: ago(0, h), as_of: ago(0, h), data }), day = n => new Date(t + 9 * 36e5 - n * 864e5).toISOString().slice(0, 10);
-  const set = (i, n, b, k) => ({ id: 's' + i, n, b, be: 1.6, d: Object.fromEntries(Array.from({ length: 15 }, (_, j) => [day(j), [j ? b * (.9 + (i + j) % 3 / 10) : b * .3, (i + j) % 3 ? k : 0, (i + j) % 3 ? k * 28 : 0]])) });
+  const set = (i, n, b, k) => ({ id: 's' + i, n, b, ppo: 20000, d: Object.fromEntries(Array.from({ length: 15 }, (_, j) => [day(j), [j ? b * (.9 + (i + j) % 3 / 10) : b * .3, (i + j) % 3 ? k : 0, (i + j) % 3 ? k * 28 : 0]])) });
   const sets = [set(1, '노엘_베스트_여성25-54_예시', 40, 4), set(2, '루나_소재1_여성25-54_예시', 15, 1), set(3, '루나_소재2_여성25-54_예시', 15, 2)];
   const finance = [fin('ibk', '세종무역', 1, { amount: 12000000 }), fin('ibk', '보다기획', 2, { amount: 8500000 }), fin('ibk', '유일기획', 30, { amount: 3400000 }),
     fin('coupang_fast', '세종무역', 3, { amount: 2100000 }), fin('coupang_fast', '넥스트컴퍼니', 3, { amount: 900000 }), fin('coupang_fast', '보다기획', 3, { amount: 0 }),

@@ -289,13 +289,14 @@
     out.pay = out.coupang_due.list.flatMap(x => (x.data.rows || []).map(r => ({ ...r, key: x.key }))).filter(r => r.a > 0 && r.d >= dayKey(now)).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : b.a - a.a);
     return out;
   }
-  // 메타 광고. 지출과 구매액은 달러로 받아 ROAS는 그대로, 원화 금액은 환율을 곱해 씁니다. POAS는 ROAS를 상품의 손익분기 ROAS로 나눈 추정값입니다.
+  // 메타 광고. 지출과 구매액은 달러로 받아 ROAS는 그대로, 원화 금액은 환율을 곱해 씁니다.
+  // POAS = 전환수 × 주문 1건 이익(ppo) ÷ 광고비. ppo는 매출(부가세 제외)에서 도착원가와 창고 출고비를 뺀 상품별 최근 30일 평균입니다.
   function ads(row, card, now) {
     if (!row?.data || !row.as_of) return null;
     const d = row.data, today = dayKey(now), fresh = d.day === today, back = n => dayKey(kstMidnight(d.day).getTime() - n * DAY + 36e5);
     const span = { 0: [d.day], 1: [back(1)], 7: Array.from({ length: 7 }, (_, i) => back(i + 1)), 14: Array.from({ length: 14 }, (_, i) => back(i + 1)) };
-    const stat = (s, n) => { const [u, p, v] = span[n].reduce((t, k) => (s.d[k] || []).map((x, i) => t[i] + x).concat(t).slice(0, 3), [0, 0, 0]), roas = u ? v / u : null; return { sp: u * d.rs, p, roas, cpa: p ? u * d.rs / p : null, poas: roas != null && s.be ? roas / s.be : null }; };
-    const sets = (d.sets || []).map(s => ({ id: s.id, n: String(s.n).replace(/_/g, ' ').replace(/ (여성|남성)\d.*$/, ''), full: s.n, b: s.b * d.rs, be: s.be || null, 0: stat(s, 0), 1: stat(s, 1), 7: stat(s, 7), 14: stat(s, 14) })).sort((a, b) => b[7].sp - a[7].sp || b.b - a.b);
+    const stat = (s, n) => { const [u, p, v] = span[n].reduce((t, k) => (s.d[k] || []).map((x, i) => t[i] + x).concat(t).slice(0, 3), [0, 0, 0]), roas = u ? v / u : null; return { sp: u * d.rs, p, roas, cpa: p ? u * d.rs / p : null, poas: u && s.ppo != null ? p * s.ppo / (u * d.rs) : null }; };
+    const sets = (d.sets || []).map(s => ({ id: s.id, n: String(s.n).replace(/_/g, ' ').replace(/ (여성|남성)\d.*$/, ''), full: s.n, b: s.b * d.rs, ppo: s.ppo ?? null, 0: stat(s, 0), 1: stat(s, 1), 7: stat(s, 7), 14: stat(s, 14) })).sort((a, b) => b[7].sp - a[7].sp || b.b - a.b);
     const due = d.bal == null ? null : d.bal * d.rc, lim = d.lim ? d.lim * d.rc : null, bud = d.bud != null ? d.bud * d.rs : sets.reduce((t, s) => t + s.b, 0);   // 캠페인 예산을 세트마다 겹쳐 더하지 않는다
     // 카드 잔액을 확인한 뒤에 결제된 광고비까지 빼야 실제로 남는 돈이 됩니다
     const paid = card?.at ? (d.tx || []).filter(t => new Date(t.t) > new Date(card.at)).reduce((s, t) => s + t.a * d.rc, 0) : 0, left = card?.v == null || due == null ? null : card.v - paid - due;
