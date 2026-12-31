@@ -241,14 +241,20 @@ Deno.test('대출금: 연 12% 단리, 원금이 준 날부터 남은 원금으�
   assertEquals(M.loans([r('a', '가', '2025-12-30', 10000000)], new Date('2026-12-30T15:00:00Z')).sum.due, 1203288);
 });
 
-Deno.test('매달 업무는 정한 기간에만 뜨고 완료는 그 달에만 남는다', () => {
-  const rows = [{ id: 'a', title: '가', from_day: 25, to_day: 31 }, { id: 'b', title: '나', from_day: 15, to_day: 15 }];
-  const run = (t: string, marks: unknown[] = []) => DashModel.duties(rows, marks, new Date(t)).map((x: { duty: string; left: string; hot: boolean; st: string }) => [x.duty, x.left, x.hot, x.st]);
-  assertEquals(run('2027-01-24T23:59:00+09:00'), []);
-  assertEquals(run('2027-01-25T00:00:00+09:00'), [['a', '31일까지', false, 'wait']]);
-  assertEquals(run('2027-02-28T09:00:00+09:00'), [['a', '오늘까지', true, 'wait']]);
-  assertEquals(run('2027-01-15T09:00:00+09:00'), [['b', '오늘', true, 'wait']]);
-  assertEquals(run('2027-01-16T00:00:00+09:00'), []);
-  assertEquals(run('2027-02-28T09:00:00+09:00', [{ duty_id: 'a', ym: '2027-02', done_at: '2027-02-26T00:00:00Z' }]), [['a', '오늘까지', false, 'done']]);
-  assertEquals(run('2027-03-25T09:00:00+09:00', [{ duty_id: 'a', ym: '2027-02', done_at: '2027-02-26T00:00:00Z' }]), [['a', '31일까지', false, 'wait']]);
+Deno.test('매달 업무는 시작일부터 완료할 때까지 남고 완료는 달마다 따로다', () => {
+  const rows = [{ id: 'a', title: '가', from_day: 25, to_day: 31, since: '2027-01-01' }, { id: 'b', title: '나', from_day: 15, to_day: 15, since: '2027-01-16' }];
+  const run = (t: string, marks: unknown[] = []) => DashModel.duties(rows, marks, new Date(t)).map((x: { duty: string; ym: string; title: string; left: string; hot: boolean; st: string }) => [x.duty, x.ym, x.title, x.left, x.hot, x.st]);
+  assertEquals(run('2027-01-24T23:59:00+09:00'), []);   // 등록일보다 먼저 끝난 b의 1월분은 놓친 것으로 세지 않는다
+  assertEquals(run('2027-01-25T00:00:00+09:00'), [['a', '2027-01', '가', '31일까지', false, 'wait']]);
+  assertEquals(run('2027-01-31T23:59:00+09:00'), [['a', '2027-01', '가', '오늘까지', true, 'wait']]);
+  // 완료하지 않으면 달이 바뀌어도 남고, 새 달 것과 따로 보인다
+  assertEquals(run('2027-02-01T00:00:00+09:00'), [['a', '2027-01', '1월분 가', '1일 지남', true, 'wait']]);
+  assertEquals(run('2027-02-28T09:00:00+09:00'), [['a', '2027-01', '1월분 가', '28일 지남', true, 'wait'], ['b', '2027-02', '나', '13일 지남', true, 'wait'], ['a', '2027-02', '가', '오늘까지', true, 'wait']]);
+  // 늦게 완료하면 그날까지만 완료로 보이고(되돌리기), 다음 날부터 사라진다
+  const late = [{ duty_id: 'a', ym: '2027-01', done_at: '2027-02-03T01:00:00Z' }];
+  assertEquals(run('2027-02-03T20:00:00+09:00', late), [['a', '2027-01', '1월분 가', '3일 지남', false, 'done']]);
+  assertEquals(run('2027-02-04T00:00:00+09:00', late), []);
+  assertEquals(run('2027-02-15T09:00:00+09:00', late), [['b', '2027-02', '나', '오늘', true, 'wait']]);
+  // 해가 바뀌어도 이어지고, 윤년 2월은 29일까지다
+  assertEquals(DashModel.duties([{ id: 'c', title: '다', from_day: 25, to_day: 31, since: '2027-12-31' }], [], new Date('2028-02-29T09:00:00+09:00')).map((x: { ym: string; left: string }) => [x.ym, x.left]), [['2027-12', '60일 지남'], ['2028-01', '29일 지남'], ['2028-02', '오늘까지']]);
 });
