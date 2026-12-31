@@ -230,3 +230,13 @@ Deno.test('광고 성과는 오늘을 뺀 7일로 세고, 카드 확인 뒤 결�
   assertEquals([old.spend, old.left], [null, null]);   // 어제 자료로 오늘 지출을 말하지 않는다
   assertEquals(M.ads(null, null, now), null);
 });
+
+Deno.test('대출금: 연 12% 단리, 원금이 준 날부터 남은 원금으로 세고 확인 필요는 합계에서 뺀다', () => {
+  const r = (id: string, lender: string, paid_on: string, amount: number, x = {}) => ({ id, lender, paid_on, from_on: paid_on, amount, rate: .12, closed_on: null, cuts: [], unsure: null, ...x });
+  const l = M.loans([r('a', '가', '2025-12-30', 10000000), r('b', '가', '2026-01-01', 5000000, { closed_on: '2026-02-01' }), r('c', '나', '2025-12-30', 10000000, { from_on: '2026-12-20', cuts: [{ on: '2026-12-25', amount: 5000000 }] }), r('d', '다', '2026-12-30', 1000000, { unsure: '확인' })], now);
+  assertEquals([l.today, l.list[0].left, l.list[0].due, l.list[0].list[1].due], ['2026-12-30', 10000000, 1200000, 0]);
+  assertEquals([l.list[1].left, l.list[1].due], [5000000, 24658]);   // 5일 1,000만 + 5일 500만
+  assertEquals([l.list[2].due, l.sum.left, l.ask.left], [0, 15000000, 1000000]);
+  // 한국 시각으로 날짜가 바뀌면 하루치가 늘어난다
+  assertEquals(M.loans([r('a', '가', '2025-12-30', 10000000)], new Date('2026-12-30T15:00:00Z')).sum.due, 1203288);
+});
