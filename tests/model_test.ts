@@ -205,3 +205,28 @@ Deno.test('입금확인은 이름이나 금액이 어긋난 입금만 사유와 
   assertEquals(run([r('1', '법인포인트', 37000), r('2', '김가나', 35000, '2026-12-20T00:00:00Z'), r('3', '박다라', 12000)], [d('A', '김가나', 37000)]), []);   // 고객 입금 아님, 주문 전 입금, 관련 없는 입금
   assertEquals(run([r('1', '김가나', 35000)], [d('A', '김가나', 37000, { method: '가상계좌' })]), []);
 });
+Deno.test('자금은 하나라도 받지 못했으면 합계를 내지 않고, 오래된 인출가능금액은 홈에 쓰지 않는다', () => {
+  const r = (source: string, key: string, amount: number, h = 1, x = {}) => ({ source, key, ok: true, as_of: new Date(+now - h * 36e5).toISOString(), data: { amount, ...x } });
+  assertEquals(M.funds([], now).ibk.sum, null);
+  assertEquals(M.funds([r('ibk', '세종무역', 10), r('ibk', '보다기획', 5)], now).ibk.miss.map((x: any) => x.key), ['유일기획']);
+  const f = M.funds([r('ibk', '세종무역', 10), r('ibk', '보다기획', 5, 90), r('ibk', '유일기획', 0), r('coupang_fast', '세종무역', 9, 100), r('coupang_fast', '넥스트컴퍼니', 1), r('coupang_fast', '보다기획', 0)], now);
+  assertEquals([f.ibk.sum, f.ibk.show, f.ibk.old], [15, 15, true]);
+  assertEquals([f.coupang_fast.sum, f.coupang_fast.show], [10, null]);
+  const bad = M.funds([{ source: 'shinhan', key: '보다기획', ok: false, message: '로그인 필요', as_of: null, data: null }], now).shinhan;
+  assertEquals([bad.sum, bad.fail.length], [null, 1]);
+});
+Deno.test('정산 들어오는 날은 지난 것과 0원을 빼고 가까운 순으로 보인다', () => {
+  const day = (n: number) => M.dayKey(+now + n * 864e5), as_of = now.toISOString();
+  const f = M.funds([{ source: 'coupang_due', key: '세종무역', ok: true, as_of, data: { amount: 3, rows: [{ d: day(5), a: 2 }, { d: day(-3), a: 9 }, { d: day(1), a: 0 }, { d: day(2), a: 1 }] } }], now);
+  assertEquals(f.pay.map((x: any) => [x.d, x.a, x.key]), [[day(2), 1, '세종무역'], [day(5), 2, '세종무역']]);
+});
+Deno.test('광고 성과는 오늘을 뺀 7일로 세고, 카드 확인 뒤 결제된 광고비도 뺀다', () => {
+  const day = M.dayKey(now), k = (n: number) => M.dayKey(+now - n * 864e5);
+  const row = { ok: true, as_of: now.toISOString(), data: { day, rs: 1000, rc: 1000, bal: 100, lim: 340, tot: { [day]: 7 }, tx: [{ t: k(0) + 'T00:00:00Z', a: 50 }, { t: k(5) + 'T00:00:00Z', a: 340 }], sets: [{ id: '1', n: '몰리_24_베이지_여성25-64_7일', b: 20, be: 1.5, d: { [day]: [5, 1, 9], [k(1)]: [10, 2, 40], [k(7)]: [10, 0, 20], [k(8)]: [10, 1, 0] } }] } };
+  const a = M.ads(row, { v: 500000, at: k(1) + 'T00:00:00Z' }, now), s = a.sets[0];
+  assertEquals([s.n, s[7].sp, s[7].p, s[7].roas, s[7].poas, s[7].cpa, s[14].sp], ['몰리 24 베이지', 20000, 2, 3, 2, 10000, 30000]);
+  assertEquals([a.spend, a.due, a.paid, a.left], [7000, 100000, 50000, 350000]);
+  const old = M.ads({ ...row, data: { ...row.data, day: k(1) } }, null, now);
+  assertEquals([old.spend, old.left], [null, null]);   // 어제 자료로 오늘 지출을 말하지 않는다
+  assertEquals(M.ads(null, null, now), null);
+});
