@@ -286,8 +286,8 @@ const memoCard = () => `<section class="card pan c-memo" aria-label="메모"><h2
 const loanRow = (t, l, note, cls = '') => `<a class="lr${cls}" href="#loan"><strong>${e(t)}</strong>${note ? `<small class="hot">${e(note)}</small>` : '<span></span>'}<b>${won(l.left)}</b><b>${won(l.due)}</b></a>`;
 const loanCard = () => `<section class="card pan c-loan" aria-label="대출금"><h2><a href="#loan">대출금</a>${LN ? `<small class="scope">연 12%, ${dS(LN.today)}까지</small>` : ''}<a class="go" href="#loan" aria-label="대출금 자세히">${GO}</a></h2>${!LN ? '<p class="none hot">대출금을 불러오지 못했습니다.</p>' : !LN.list.length ? '<p class="none">등록된 대출금이 없습니다.</p>' :
   `<div class="lr h sub"><span></span><span></span><span>남은 원금</span><span>쌓인 이자</span></div><div class="list">${LN.list.map(l => loanRow(l.who, l, l.unsure ? '확인 필요' : '')).join('')}${loanRow('합계', LN.sum, LN.ask.left ? '확인 필요 제외' : '', ' tot')}</div>`}</section>`;
-const copy_ = (v, what) => v ? `<button class="cp" data-copy="${e(v)}" title="${e(what)} 복사">${e(v)}</button>` : '<span class="sub">확인 전</span>';
-const corpT = () => !CO ? '<p class="none hot">법인 정보를 불러오지 못했습니다.</p>' : !CO.length ? '<p class="none">등록된 법인이 없습니다.</p>' : `<div class="co">${CO.map(c => `<div><strong>${e(c.name)}</strong>${[['사업자번호', c.biz_no], ['법인등록번호', c.corp_no], ['기업은행 계좌', c.account]].map(([t, v]) => `<p><small>${t}</small>${copy_(v, `${c.name} ${t}`)}</p>`).join('')}</div>`).join('')}</div>`;
+const copy_ = (v, what, wide) => v ? `<button class="cp${wide ? ' wide' : ''}" data-copy="${e(v)}" title="${e(what)} 복사">${e(v)}</button>` : '<span class="sub">확인 전</span>';
+const corpT = () => !CO ? '<p class="none hot">법인 정보를 불러오지 못했습니다.</p>' : !CO.length ? '<p class="none">등록된 법인이 없습니다.</p>' : `<div class="co">${CO.map(c => `<div><strong>${e(c.name)}</strong>${[['사업자번호', c.biz_no], ['법인등록번호', c.corp_no], ['기업은행 계좌', c.account], ['이메일', c.email], ['주소', c.address, 1]].map(([t, v, w]) => `<p><small>${t}</small>${copy_(v, `${c.name} ${t}`, w)}</p>`).join('')}</div>`).join('')}</div>`;
 const corpCard = () => `<section class="card pan c-corp" aria-label="법인 정보"><h2>법인 정보<small class="scope">누르면 복사</small></h2>${corpT()}</section>`;
 const S = {
 // 오늘: 위는 매출과 바로 처리할 일, 아래 왼쪽은 재고와 입고 계획, 오른쪽은 할 일. 요약만 두고 상세는 각 메뉴에 둡니다.
@@ -471,7 +471,7 @@ function draw(keep) {
   if (!keep) { scrollTo(0, 0); $('#nav [aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' }); }
 }
 function detail(id) {
-  if (id === 'corp') { $('#dlg').innerHTML = `<header><h2 id="dt">법인 정보</h2><button class="btn" data-close>닫기</button></header>${corpT()}<p class="sub">번호를 누르면 복사됩니다.</p>`; if (!$('#dlg').open) $('#dlg').showModal(); return; }
+  if (id === 'corp') { $('#dlg').innerHTML = `<header><h2 id="dt">법인 정보</h2><button class="btn" data-close>닫기</button></header>${corpT()}<p class="sub">값을 누르면 복사됩니다.</p>`; if (!$('#dlg').open) $('#dlg').showModal(); return; }
   let t, b = '', rows = [], to = '', k = id[0], key = id.slice(1), fin = true, later = null, acts = '', foot = '';
   const pRows = p => [['재고', m.P[p].stock == null ? '재고 파일에 없는 상품' : `${m.P[p].stock}개, 발송할 주문 ${m.need(p)}개`], ...(m.inc(p) ? [['입고 예정', `${etaG(m.inc(p))} ${m.incq(p)}개`]] : [])];
   const oRows = o => [['주문번호', o.oid], ['상품', `${nm(o.p)} ${o.q}개`], ['금액', `${won(o.sum)}원`], ['채널', o.ch], ...pRows(o.p)];
