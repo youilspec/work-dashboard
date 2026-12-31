@@ -222,7 +222,7 @@ Deno.test('정산 들어오는 날은 지난 것과 0원을 빼고 가까운 순
 });
 Deno.test('광고 성과는 오늘을 뺀 7일로 세고, 카드 확인 뒤 결제된 광고비도 뺀다', () => {
   const day = M.dayKey(now), k = (n: number) => M.dayKey(+now - n * 864e5);
-  const row = { ok: true, as_of: now.toISOString(), data: { day, rs: 1000, rc: 1000, bal: 100, lim: 340, tot: { [day]: 7 }, tx: [{ t: k(0) + 'T00:00:00Z', a: 50 }, { t: k(5) + 'T00:00:00Z', a: 340 }], sets: [{ id: '1', n: '몰리_24_베이지_여성25-64_7일', b: 20, be: 1.5, d: { [day]: [5, 1, 9], [k(1)]: [10, 2, 40], [k(7)]: [10, 0, 20], [k(8)]: [10, 1, 0] } }] } };
+  const row = { ok: true, as_of: now.toISOString(), data: { day, rs: 1000, rc: 1000, bal: 100, lim: 340, tot: { [day]: 7 }, tx: [{ t: k(0) + 'T00:00:00Z', a: 50 }, { t: k(5) + 'T00:00:00Z', a: 340 }], sets: [{ id: '1', n: '몰리_24_베이지_여성25-64_7일', b: 20, ppo: 20000, d: { [day]: [5, 1, 9], [k(1)]: [10, 2, 40], [k(7)]: [10, 0, 20], [k(8)]: [10, 1, 0] } }] } };
   const a = M.ads(row, { v: 500000, at: k(1) + 'T00:00:00Z' }, now), s = a.sets[0];
   assertEquals([s.n, s[7].sp, s[7].p, s[7].roas, s[7].poas, s[7].cpa, s[14].sp], ['몰리 24 베이지', 20000, 2, 3, 2, 10000, 30000]);
   assertEquals([a.spend, a.due, a.paid, a.left], [7000, 100000, 50000, 350000]);
