@@ -314,12 +314,12 @@ ${d.length ? '<div class="home solo">' + card('deposit', '입금확인', `<div c
 <section class="card hero c-sales" aria-label="오늘 매출"><h2><a href="#sales">오늘 매출</a><a class="go" href="#sales" aria-label="매출 자세히">${GO}</a></h2><div class="now-v"><p class="big">${won(td.t)}<i>원</i></p><p class="sub">결제 ${m.paidToday}건</p>${pct == null ? '' : `<p class="vs">지난주 ${lw.w}요일의 <b>${pct}%</b></p>`}</div>${chart(14)}</section>
 ${card('orders', '주문 처리', `<div class="flow">${['배송준비', '배송중'].map(k => `<a href="${e(statUrl[k]())}" target="_blank" rel="noopener" title="카페24 ${k} 주문 열기"><small>${k}</small><strong>${stat(k)}</strong></a>`).join('')}</div>
 <div class="mx"><div class="mh sub"><span></span>${CH.map(c => `<span>${c}</span>`).join('')}</div>${act.map(([k, t, l]) => `<div><a class="mt" href="#${k}">${t}</a>${CH.map(c => cell(l.find(x => x.ch === c))).join('')}</div>`).join('')}</div>`, { x: since ? `<small class="scope">채널 ${since} 기준</small>` : '' })}
-${card('money', '자금', `<div class="list">${Object.keys(FUND).map(fund).join('')}</div>`)}
+${memoCard()}
 ${card('todo', '할 일', `<div class="list">${few(tl, 12, 'todo', x => `<div class="td"><button class="open" data-open="t${e(x.id)}" title="${e(x.title)}"><strong${x.st === 'hold' ? ' class="sub"' : ''}>${e(x.short)}</strong></button>${dueBox(x)}${stSel(x)}</div>`) || none(TS?.last_ok_at ? '남은 할 일이 없습니다.' : '아직 슬랙에서 받은 적이 없습니다.')}</div>`, { n: TS?.last_ok_at ? tl.length : '', x: todoScope() })}
 ${card('ads', '광고', AD ? `<div class="g2">${adBox('오늘 지출', AD.spend, AD.bud, '오늘 쓴 광고비 / 하루 예산')}${adBox('결제예정', AD.due, AD.lim, '아직 청구되지 않은 광고비 / 최근 카드 결제액')}</div><div class="ar h sub"><span></span><span>ROAS</span><span>POAS*</span><span>건당비용</span><span>전환</span></div><div class="list">${few(AD.sets, 8, 'ads', adRow) || none('집행 중인 광고세트가 없습니다.')}</div>` : none(FN ? '아직 광고 자료를 받은 적이 없습니다.' : '광고 자료를 불러오지 못했습니다.'), { n: AD ? AD.sets.length : '', x: AD ? `<small class="scope${!AD.ok || AD.old ? ' hot' : ''}" title="${adWhen()}">${!AD.ok || AD.old ? adWhen() : '최근 7일, *추정'}</small>` : '' })}
 ${card('stock', '재고 주문', `<div class="list">${few(ps, 8, 'stock', stk) || none(!Object.keys(m.P).length ? '설정에서 재고 파일을 올려 주세요.' : unk ? `재고를 몰라 계산하지 못한 상품 ${unk}개` : '더 주문할 상품이 없습니다.')}${ps.length && unk ? none(`재고를 몰라 계산하지 못한 상품 ${unk}개`) : ''}</div>`, { x: coverSel(1) })}
 ${card('china', '중국에서 오는 중', `<div class="list">${m.G.length ? arrivals(m.G.slice(0, 8), new Set(ps), 1) + few(m.G.slice(8), 0, 'china', () => '') : none('입고 예정이 없습니다.')}</div>`, { n: m.G.length, x: gtkBad() ? `<small class="scope hot" title="${e(gtkBad())}">${e(gtkBad())}</small>` : '' })}
-${memoCard()}
+${card('money', '자금', `<div class="list">${Object.keys(FUND).map(fund).join('')}</div>`)}
 ${loanCard()}
 ${corpCard()}
 </div>`; },
