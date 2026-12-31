@@ -274,5 +274,32 @@
         links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !['done', 'hold'].includes(st) };
     }).sort((a, b) => (a.st === 'hold') - (b.st === 'hold') || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0) || (b.st === 'doing') - (a.st === 'doing') || new Date(b.at) - new Date(a.at));
   }
-  g.DashModel = { deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  // 자금: 출처마다 있어야 할 계정이 정해져 있고, 하나라도 받지 못했으면 합계를 내지 않습니다. 셀러월렛은 인출하면 바로 달라지므로 오래되면 홈에 금액을 쓰지 않습니다.
+  const FUND = { ibk: [['세종무역', '보다기획', '유일기획'], 3], coupang_fast: [['세종무역', '넥스트컴퍼니', '보다기획'], 3, true], coupang_due: [['세종무역', '넥스트컴퍼니', '보다기획', '모아몰'], 2], shinhan: [['보다기획'], 2] };
+  function funds(rows, now) {
+    const out = {};
+    for (const k in FUND) {
+      const [keys, days, hide] = FUND[k];
+      const list = keys.map(key => { const r = (rows || []).find(x => x.source === k && x.key === key), v = r?.as_of && r.data ? Number(r.data.amount) : null; return { key, v, at: v == null ? null : r.as_of, old: v != null && now - new Date(r.as_of) > days * DAY, fail: r && !r.ok ? r.message || '수집 실패' : '', data: (v != null && r.data) || {} }; });
+      const miss = list.filter(x => x.v == null), at = list.filter(x => x.at).map(x => x.at).sort((a, b) => new Date(a) - new Date(b))[0] || null, old = list.some(x => x.old);
+      out[k] = { list, miss, at, old, fail: list.filter(x => x.fail), sum: miss.length ? null : list.reduce((s, x) => s + x.v, 0) };
+      out[k].show = hide && old ? null : out[k].sum;
+    }
+    // 정산 들어오는 날: 오늘 이후이고 금액이 있는 것만
+    out.pay = out.coupang_due.list.flatMap(x => (x.data.rows || []).map(r => ({ ...r, key: x.key }))).filter(r => r.a > 0 && r.d >= dayKey(now)).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : b.a - a.a);
+    return out;
+  }
+  // 메타 광고. 지출과 구매액은 달러로 받아 ROAS는 그대로, 원화 금액은 환율을 곱해 씁니다. POAS는 ROAS를 상품의 손익분기 ROAS로 나눈 추정값입니다.
+  function ads(row, card, now) {
+    if (!row?.data || !row.as_of) return null;
+    const d = row.data, today = dayKey(now), fresh = d.day === today, back = n => dayKey(kstMidnight(d.day).getTime() - n * DAY + 36e5);
+    const span = { 0: [d.day], 1: [back(1)], 7: Array.from({ length: 7 }, (_, i) => back(i + 1)), 14: Array.from({ length: 14 }, (_, i) => back(i + 1)) };
+    const stat = (s, n) => { const [u, p, v] = span[n].reduce((t, k) => (s.d[k] || []).map((x, i) => t[i] + x).concat(t).slice(0, 3), [0, 0, 0]), roas = u ? v / u : null; return { sp: u * d.rs, p, roas, cpa: p ? u * d.rs / p : null, poas: roas != null && s.be ? roas / s.be : null }; };
+    const sets = (d.sets || []).map(s => ({ id: s.id, n: String(s.n).replace(/_/g, ' ').replace(/ (여성|남성)\d.*$/, ''), full: s.n, b: s.b * d.rs, be: s.be || null, 0: stat(s, 0), 1: stat(s, 1), 7: stat(s, 7), 14: stat(s, 14) })).sort((a, b) => b[7].sp - a[7].sp || b.b - a.b);
+    const due = d.bal == null ? null : d.bal * d.rc, lim = d.lim ? d.lim * d.rc : null, bud = d.bud != null ? d.bud * d.rs : sets.reduce((t, s) => t + s.b, 0);   // 캠페인 예산을 세트마다 겹쳐 더하지 않는다
+    // 카드 잔액을 확인한 뒤에 결제된 광고비까지 빼야 실제로 남는 돈이 됩니다
+    const paid = card?.at ? (d.tx || []).filter(t => new Date(t.t) > new Date(card.at)).reduce((s, t) => s + t.a * d.rc, 0) : 0, left = card?.v == null || due == null ? null : card.v - paid - due;
+    return { at: row.as_of, ok: row.ok, msg: row.message || '', fresh, day: d.day, sets, spend: fresh ? (d.tot?.[d.day] || 0) * d.rs : null, bud, due, lim, left, paid, days: left == null || !bud ? null : left / bud, rs: d.rs, rc: d.rc, rcAt: d.rcAt || null, old: now - new Date(row.as_of) > 3 * 36e5 };
+  }
+  g.DashModel = { funds, ads, deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);
