@@ -280,7 +280,7 @@
     const out = {};
     for (const k in FUND) {
       const [keys, days, hide] = FUND[k];
-      const list = keys.map(key => { const r = (rows || []).find(x => x.source === k && x.key === key), v = r?.as_of && r.data ? Number(r.data.amount) : null; return { key, v, at: v == null ? null : r.as_of, old: v != null && now - new Date(r.as_of) > days * DAY, fail: r && !r.ok ? r.message || '수집 실패' : '', data: (v != null && r.data) || {} }; });
+      const list = keys.map(key => { const r = (rows || []).find(x => x.source === k && x.key === key), v = r?.as_of && typeof r.data?.amount === 'number' ? r.data.amount : null; return { key, v, at: v == null ? null : r.as_of, old: v != null && now - new Date(r.as_of) > days * DAY, fail: r && !r.ok ? r.message || '수집 실패' : '', data: (v != null && r.data) || {} }; });
       const miss = list.filter(x => x.v == null), at = list.filter(x => x.at).map(x => x.at).sort((a, b) => new Date(a) - new Date(b))[0] || null, old = list.some(x => x.old);
       out[k] = { list, miss, at, old, fail: list.filter(x => x.fail), sum: miss.length ? null : list.reduce((s, x) => s + x.v, 0) };
       out[k].show = hide && old ? null : out[k].sum;

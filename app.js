@@ -254,8 +254,8 @@ const actSum = l => l.reduce((s, c) => s + (c.n || 0), 0);
 // ---- 자금과 광고
 const FUND = {
   ibk: ['기업은행 통장', '법인마다 마지막으로 확인한 잔액입니다. 확인한 시각이 서로 다를 수 있습니다.'],
-  coupang_fast: ['쿠팡 빠른인출가능', '셀러월렛에서 지금 인출할 수 있는 빠른정산금입니다. 인출하면 바로 줄어들어, 확인한 지 3일이 지나면 홈에는 금액을 쓰지 않습니다.'],
-  coupang_due: ['쿠팡 정산예정', '앞으로 정산일에 들어올 금액입니다. 빠른정산으로 먼저 지급된 금액은 빠져 있습니다.'],
+  coupang_fast: ['쿠팡 빠른인출가능금액', '셀러월렛의 빠른정산 잔액입니다. 셀러월렛 화면에 나오는 인출 가능 금액과 같은지는 아직 대조하지 못했습니다. 인출하면 바로 줄어들어, 확인한 지 3일이 지나면 홈에는 금액을 쓰지 않습니다.'],
+  coupang_due: ['쿠팡 정산예정금액', '앞으로 정산일에 들어올 금액입니다. 빠른정산으로 먼저 지급된 금액은 빠져 있습니다.'],
   shinhan: ['신한카드 충전금', '메타 광고비가 결제되는 카드입니다. 신한카드 법인 홈페이지의 잔여한도를 그대로 보여 줍니다.'] };
 const at_ = v => { const [d, t] = M.fmt(v).split(' '); return M.dayKey(v) === M.dayKey(m.now) ? t : dS(M.dayKey(v)); };
 const won_ = v => v == null ? '<span class="sub">-</span>' : `${won(v)}<i>원</i>`;
@@ -301,7 +301,7 @@ ${card('orders', '주문 처리', `<div class="flow">${['배송준비', '배송�
 <div class="mx"><div class="mh sub"><span></span>${CH.map(c => `<span>${c}</span>`).join('')}</div>${act.map(([k, t, l]) => `<div><a class="mt" href="#${k}">${t}</a>${CH.map(c => cell(l.find(x => x.ch === c))).join('')}</div>`).join('')}</div>`, { x: since ? `<small class="scope">채널 ${since} 기준</small>` : '' })}
 ${card('money', '자금', `<div class="list">${Object.keys(FUND).map(fund).join('')}</div>`)}
 ${card('todo', '할 일', `<div class="list">${few(tl, 12, 'todo', x => `<div class="td"><button class="open" data-open="t${e(x.id)}" title="${e(x.title)}"><strong${x.st === 'hold' ? ' class="sub"' : ''}>${e(x.short)}</strong></button>${dueBox(x)}${stSel(x)}</div>`) || none(TS?.last_ok_at ? '남은 할 일이 없습니다.' : '아직 슬랙에서 받은 적이 없습니다.')}</div>`, { n: TS?.last_ok_at ? tl.length : '', x: todoScope() })}
-${card('ads', '광고', AD ? `<div class="g2">${adBox('오늘 지출', AD.spend, AD.bud, '오늘 쓴 광고비 / 하루 예산')}${adBox('결제예정', AD.due, AD.lim, '아직 청구되지 않은 광고비 / 카드로 결제되는 기준액')}</div><div class="ar h sub"><span></span><span>ROAS</span><span>POAS*</span><span>건당비용</span><span>전환</span></div><div class="list">${few(AD.sets, 8, 'ads', adRow) || none('집행 중인 광고세트가 없습니다.')}</div>` : none(FN ? '아직 광고 자료를 받은 적이 없습니다.' : '광고 자료를 불러오지 못했습니다.'), { n: AD ? AD.sets.length : '', x: AD ? `<small class="scope${!AD.ok || AD.old ? ' hot' : ''}" title="${adWhen()}">${!AD.ok || AD.old ? adWhen() : '최근 7일, *추정'}</small>` : '' })}
+${card('ads', '광고', AD ? `<div class="g2">${adBox('오늘 지출', AD.spend, AD.bud, '오늘 쓴 광고비 / 하루 예산')}${adBox('결제예정', AD.due, AD.lim, '아직 청구되지 않은 광고비 / 최근 카드 결제액')}</div><div class="ar h sub"><span></span><span>ROAS</span><span>POAS*</span><span>건당비용</span><span>전환</span></div><div class="list">${few(AD.sets, 8, 'ads', adRow) || none('집행 중인 광고세트가 없습니다.')}</div>` : none(FN ? '아직 광고 자료를 받은 적이 없습니다.' : '광고 자료를 불러오지 못했습니다.'), { n: AD ? AD.sets.length : '', x: AD ? `<small class="scope${!AD.ok || AD.old ? ' hot' : ''}" title="${adWhen()}">${!AD.ok || AD.old ? adWhen() : '최근 7일, *추정'}</small>` : '' })}
 ${card('stock', '재고 주문', `<div class="list">${few(ps, 8, 'stock', stk) || none(!Object.keys(m.P).length ? '설정에서 재고 파일을 올려 주세요.' : unk ? `재고를 몰라 계산하지 못한 상품 ${unk}개` : '더 주문할 상품이 없습니다.')}${ps.length && unk ? none(`재고를 몰라 계산하지 못한 상품 ${unk}개`) : ''}</div>`, { x: coverSel(1) })}
 ${card('china', '중국에서 오는 중', `<div class="list">${m.G.length ? arrivals(m.G.slice(0, 8), new Set(ps), 1) + few(m.G.slice(8), 0, 'china', () => '') : none('입고 예정이 없습니다.')}</div>`, { n: m.G.length, x: gtkBad() ? `<small class="scope hot" title="${e(gtkBad())}">${e(gtkBad())}</small>` : '' })}
 </div>`; },
@@ -319,14 +319,14 @@ ads() {
   const n = F.ads, a = AD, card = FN.shinhan.list[0], sum = a.sets.reduce((t, s) => [t[0] + s[n].sp, t[1] + s[n].p, t[2] + (s[n].roas || 0) * s[n].sp], [0, 0, 0]);
   return top_('광고', `파운드마레 메타 광고, ${M.fmt(a.at)} 수집`) + (!a.ok || a.old ? `<p class="note hot">${a.ok ? `${M.fmt(a.at)} 이후 갱신되지 않았습니다.` : `최근 수집 실패: ${e(a.msg)}. ${M.fmt(a.at)} 내용입니다.`}</p>` : '') +
 `<div class="k4">${kpi('오늘 지출', won_(a.spend), bar_(a.spend, a.bud) + `<small>하루 예산 ${won(a.bud)}원${a.spend == null ? '' : `의 ${Math.round(a.spend / a.bud * 100)}%`}</small>`)}
-${kpi('결제예정 광고비', won_(a.due), bar_(a.due, a.lim) + `<small>${a.lim ? `${won(a.lim)}원이 되면 카드로 결제` : '아직 청구되지 않은 광고비'}</small>`)}
+${kpi('결제예정 광고비', won_(a.due), bar_(a.due, a.lim) + `<small>${a.lim ? `최근 카드 결제액 ${won(a.lim)}원` : '아직 청구되지 않은 광고비'}</small>`)}
 ${kpi('신한카드 충전금', won_(card.v), `<small>${card.v == null ? '확인 전' : `<span${card.old ? ' class="hot"' : ''}>${M.fmt(card.at)} 확인</span>`}</small>`)}
-${kpi('결제 뒤 남는 충전금', won_(a.left), `<small>${a.days == null ? '카드 금액을 확인하면 계산합니다' : `${a.paid ? `확인 뒤 결제된 ${won(a.paid)}원도 뺌, ` : ''}<span${a.days < 1 ? ' class="hot"' : ''}>지금 예산으로 약 ${Math.max(0, a.days).toFixed(1)}일치</span>`}</small>`)}</div>
+${kpi('결제 뒤 남는 충전금 (예상)', won_(a.left), `<small>${a.days == null ? '카드 금액을 확인하면 계산합니다' : `${a.paid ? `확인 뒤 결제된 ${won(a.paid)}원도 뺌, ` : ''}<span${a.days < 1 ? ' class="hot"' : ''}>지금 예산으로 약 ${Math.max(0, a.days).toFixed(1)}일치</span>`}</small>`)}</div>
 <section><div class="head"><h2>광고세트별 성과</h2>${tabs('ads', [[0, null, '오늘'], [1, null, '어제'], [7, null, '7일'], [14, null, '14일']])}</div>` +
   table(['광고세트', '#지출', '#하루 예산', '#ROAS', '#POAS (추정)', '#전환당 비용', '#전환수'], [...a.sets.map(s => [`<strong title="${e(s.full)}">${e(s.n)}</strong>`, won(s[n].sp), s.b ? won(s.b) : num(null), n2(s[n].roas), poas_(s[n].poas), s[n].cpa == null ? num(null) : won(s[n].cpa), s[n].p]),
     ...(a.sets.length > 1 ? [['<strong>합계</strong>', won(sum[0]), won(a.bud), `<strong>${n2(sum[0] ? sum[2] / sum[0] : null)}</strong>`, '', sum[1] ? won(sum[0] / sum[1]) : num(null), `<strong>${sum[1]}</strong>`]] : [])], '집행 중인 광고세트가 없습니다.') +
   `<p class="sub">${n ? '오늘은 뺀 기간입니다. ' : ''}전환은 광고를 누르고 7일 안에 산 것만 셉니다. 최근 며칠은 전환이 나중에 더 잡힐 수 있습니다.</p>` +
-  why('계산 방법', `<p><b>POAS</b> 광고비를 빼기 전 이익을 광고비로 나눈 값의 추정입니다. 1보다 작으면 손해입니다. ROAS를 상품의 손익분기 ROAS${[...new Set(a.sets.map(s => s.be).filter(Boolean))].map(x => ' ' + x).join(',')}로 나눴습니다.</p><p><b>원화 환산</b> 지출과 예산은 자사몰 장부 환율 ${won1(a.rs)}원, 결제예정 광고비는 ${a.rcAt ? dS(a.rcAt) + ' ' : ''}카드 결제 환율 ${won1(a.rc)}원을 썼습니다. 실제 청구액은 결제하는 날의 환율에 따라 다릅니다.</p><p><b>결제예정 광고비</b> 메타가 아직 청구하지 않은 금액입니다. 결제 기준액은 최근에 결제된 금액이며, 메타가 바꿀 수 있습니다.</p>`) + '</section>'; },
+  why('계산 방법', `<p><b>POAS</b> 광고비를 빼기 전 이익을 광고비로 나눈 값의 추정입니다. 1보다 작으면 손해입니다. ROAS를 상품의 손익분기 ROAS${[...new Set(a.sets.map(s => s.be).filter(Boolean))].map(x => ' ' + x).join(',')}로 나눴습니다.</p><p><b>원화 환산</b> 지출과 예산은 자사몰 장부 환율 ${won1(a.rs)}원, 결제예정 광고비는 ${a.rcAt ? dS(a.rcAt) + ' ' : ''}카드 결제 환율 ${won1(a.rc)}원을 썼습니다. 실제 청구액은 결제하는 날의 환율에 따라 다릅니다.</p><p><b>결제예정 광고비</b> 메타가 아직 청구하지 않은 금액입니다. 함께 적은 금액은 최근 카드 결제 5건 중 가장 큰 금액입니다. 보통 이 정도 쌓이면 결제되지만, 메타가 기준을 바꿀 수 있습니다.</p>`) + '</section>'; },
 money() {
   if (!FN) return top_('자금', '통장, 쿠팡 정산, 카드') + '<p class="empty">자금 자료를 불러오지 못했습니다.</p>';
   const f = FN, chk = x => x.v == null ? '<span class="sub">확인 전</span>' : `<span class="${x.old || x.fail ? 'hot' : 'sub'}"${x.fail ? ` title="${e(x.fail)}"` : ''}>${M.fmt(x.at)}</span>`, get = (k, key) => f[k].list.find(x => x.key === key);
@@ -334,7 +334,7 @@ money() {
   return top_('자금', '통장, 쿠팡 정산, 카드에 있는 돈. 서로 더하지 않습니다') +
 `<div class="k4">${Object.keys(FUND).map(k => kpi(FUND[k][0], won_(f[k].show), `<small>${[k === 'shinhan' ? pay_() : '', fundNote(k)].filter(Boolean).join(', ')}</small>`)).join('')}</div>
 <div class="two"><section class="card"><h2>기업은행 통장</h2>${table(['법인', '#잔액', '#확인한 시각'], [...f.ibk.list.map(x => [`<strong>${x.key}</strong>`, x.v == null ? num(null) : won(x.v), chk(x)]), ['<strong>합계</strong>', sum('ibk'), '']])}</section>
-<section class="card"><h2>쿠팡에서 받을 돈</h2>${table(['계정', '#빠른인출가능', '#확인한 시각', '#정산예정', '#확인한 시각'], [...f.coupang_due.list.map(x => { const q = get('coupang_fast', x.key); return [`<strong>${x.key}</strong>`, !q || q.v == null ? num(null) : won(q.v), q ? chk(q) : '<span class="sub">셀러월렛 안 씀</span>', x.v == null ? num(null) : won(x.v), chk(x)]; }), ['<strong>합계</strong>', sum('coupang_fast'), '', sum('coupang_due'), '']])}</section></div>
+<section class="card"><h2>쿠팡에서 받을 돈</h2>${table(['계정', '#빠른인출가능금액', '#확인한 시각', '#정산예정금액', '#확인한 시각'], [...f.coupang_due.list.map(x => { const q = get('coupang_fast', x.key); return [`<strong>${x.key}</strong>`, !q || q.v == null ? num(null) : won(q.v), q ? chk(q) : '<span class="sub">셀러월렛 안 씀</span>', x.v == null ? num(null) : won(x.v), chk(x)]; }), ['<strong>합계</strong>', sum('coupang_fast'), '', sum('coupang_due'), '']])}</section></div>
 <section><div class="head"><h2>정산 들어오는 날</h2></div>${table(['정산일', '계정', '판매 기간', '#들어올 금액'], f.pay.map(r => [`<strong>${etaT(r.d)}</strong>`, r.key, r.f ? `${r.f === r.t ? dS(r.f) : `${dS(r.f)}~${dS(r.t)}`}${r.r && r.r < 100 ? ` <span class="sub">판매금의 ${r.r}%</span>` : ''}` : '판매자배송', won(r.a)]), f.coupang_due.miss.length === f.coupang_due.list.length ? '아직 쿠팡 정산 자료를 받은 적이 없습니다.' : '들어올 정산금이 없습니다.')}</section>` +
   why('금액 기준', Object.values(FUND).map(([t, d]) => `<p><b>${t}</b>${d}</p>`).join('')); },
 deposit() { const w = m.D.length; return top_('입금확인', `이름이나 금액이 맞지 않아 자동으로 확인되지 않은 입금만 보여 줍니다${DS?.last_ok_at ? `, ${M.fmt(DS.last_ok_at)} 확인` : ''}`) + (depBad() ? `<p class="note hot">${e(depBad())}</p>` : '') +
