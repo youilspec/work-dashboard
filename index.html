@@ -87,7 +87,7 @@ main{padding:8px 0 48px}
 .td{display:grid;grid-template-columns:minmax(0,1fr) auto 74px;gap:6px;align-items:center;min-height:39px;padding:3px 0;font-size:14px;line-height:1.4;border-top:1px solid var(--line)}
 .td strong{font-weight:500;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.td .open{width:100%}
 .due{position:relative;display:inline-flex;align-items:center;min-height:28px;padding:0 8px;border-radius:14px;font-size:13px;white-space:nowrap}.due:hover{background:var(--soft)}.due:focus-within{outline:2px solid var(--ink)}.due.hot{background:var(--hot-bg)}.due svg{display:block}
-.due input[type=date]{position:absolute;inset:0;width:100%;height:100%;min-width:0;padding:0;border:0;opacity:0;cursor:pointer}.due input::-webkit-calendar-picker-indicator{display:none}
+.due input[type=date]{position:absolute;inset:0;width:100%;height:100%;min-width:0;padding:0;border:0;opacity:0;cursor:pointer}.due input::-webkit-calendar-picker-indicator{display:none}.due.fix:hover{background:none}.due.fix.hot:hover{background:var(--hot-bg)}
 select.sts{font-size:13px;line-height:1.4;padding:4px 4px 4px 8px;width:74px;border-radius:14px;border-color:transparent;background:var(--soft);cursor:pointer}select.s-wait{color:var(--sub)}select.s-doing{background:var(--ink);color:var(--bg)}select.s-doing option{background:var(--bg);color:var(--ink)}select.s-hold,select.s-done{background:none;border-color:var(--line);color:var(--sub)}
 td .due{margin:-3px 0 -3px -8px;font-size:14px}td select.sts{margin:-4px 0}dd .due{margin-left:-8px;font-size:inherit}dd .link{min-height:0;margin-left:8px}
 
@@ -253,9 +253,9 @@ dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1) - 24px)}
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="model.js?v=note-5"></script>
-<script src="sample.js?v=note-5"></script>
+<script src="model.js?v=note-6"></script>
+<script src="sample.js?v=note-6"></script>
 <script>if(window.DASH_CONFIG&&DASH_CONFIG.supabaseUrl)document.write('<script src="vendor/supabase.js"><\/script>')</script>
-<script src="app.js?v=note-5"></script>
+<script src="app.js?v=note-6"></script>
 </body>
 </html>

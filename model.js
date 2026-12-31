@@ -274,6 +274,15 @@
         links: (Array.isArray(r.links) ? r.links : []).filter(l => /^https:\/\//.test(l?.url || '')), hot: !!due && due <= today && !['done', 'hold'].includes(st) };
     }).sort((a, b) => (a.st === 'hold') - (b.st === 'hold') || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0) || (b.st === 'doing') - (a.st === 'doing') || new Date(b.at) - new Date(a.at));
   }
+  // 매달 업무: 정한 날짜 동안만 할 일 맨 위에 둡니다. to_day가 그 달보다 길면 말일까지로 봅니다. 완료는 달마다 따로 기록합니다.
+  function duties(rows, marks, now) {
+    const today = dayKey(now), ym = today.slice(0, 7), d = +today.slice(8), last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5), 0)).getUTCDate();
+    return (rows || []).filter(r => r.active !== false && d >= r.from_day && d <= Math.min(r.to_day, last)).sort((a, b) => a.to_day - b.to_day || (a.sort || 0) - (b.sort || 0)).map(r => {
+      const end = Math.min(r.to_day, last), k = (marks || []).find(x => x.duty_id === r.id && x.ym === ym);
+      return { id: 'r-' + r.id, duty: r.id, ym, short: r.title, title: r.title, body: r.note || r.title, due: `${ym}-${String(end).padStart(2, '0')}`, st: k ? 'done' : 'wait', at: null, done: k ? k.done_at : null, by: k ? 'dash' : null, wait: null, links: [], hot: !k && d === end,
+        when: r.from_day === r.to_day ? `매달 ${r.from_day}일` : `매달 ${r.from_day}일~${r.to_day >= 31 ? '말일' : r.to_day + '일'}`, left: d === end ? (r.from_day === r.to_day ? '오늘' : '오늘까지') : `${end}일까지` };
+    });
+  }
   // 자금: 출처마다 있어야 할 계정이 정해져 있고, 하나라도 받지 못했으면 합계를 내지 않습니다. 셀러월렛은 인출하면 바로 달라지므로 오래되면 홈에 금액을 쓰지 않습니다.
   const FUND = { ibk: [['세종무역', '보다기획', '유일기획'], 3], coupang_fast: [['세종무역', '넥스트컴퍼니', '보다기획'], 3, true], coupang_due: [['세종무역', '넥스트컴퍼니', '보다기획', '모아몰'], 2], shinhan: [['보다기획'], 2] };
   function funds(rows, now) {
@@ -320,5 +329,5 @@
     const add = l => l.reduce((t, x) => ({ left: t.left + x.left, due: t.due + x.due, day: t.day + x.day }), { left: 0, due: 0, day: 0 });
     return { today, list: out, sum: add(out.filter(l => !l.unsure)), ask: add(out.filter(l => l.unsure)) };   // 확인이 필요한 사람은 합계에 섞지 않는다
   }
-  g.DashModel = { loans, funds, ads, deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
+  g.DashModel = { duties, loans, funds, ads, deposits, todos, gtkEta, gtkStep, replyLabels, inquiries, feed, build, bizDays, age, fmt, cafe24Issue, syncAlert, channel, group, claim, norm, optVals, dayKey, guessStock, stockRows, LATE };
 })(globalThis);

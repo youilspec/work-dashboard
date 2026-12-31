@@ -6,7 +6,7 @@ const $ = s => document.querySelector(s);
 const e = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
 const won1 = n => (+n).toLocaleString('ko-KR', { maximumFractionDigits: 1 });
-let sb = null, user = null, m = null, Q = [], FD = M.feed([], [], new Date()), T = [], TR = [], TS = null, touched = 0, shown = 50, info = {}, qi = {}, pend = null, find = '', TX = {};
+let sb = null, user = null, m = null, Q = [], FD = M.feed([], [], new Date()), T = [], TR = [], TS = null, DU = [], DK = [], DE = false, touched = 0, shown = 50, info = {}, qi = {}, pend = null, find = '', TX = {};
 const done = new Set();
 const F = { orders: '전체', claims: '전체', ask: '전체', ch: '전체', todo: '전체', stock: '전체', sales: 14, ads: 7 };
 const V = { today: '오늘', sales: '매출', ads: '광고', money: '자금', loan: '대출금', deposit: '입금확인', ask: '고객문의', orders: '주문·배송', claims: '취소, 반품, 교환', stock: '재고', china: '중국 구매', todo: '할 일', setup: '설정' };
@@ -95,7 +95,7 @@ function inquiryAlert() {
 
 // ---- 데이터 불러오기
 async function load() {
-  if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); m.X = M.deposits(s.deposits, m.D, m.now); DS = { ok: true, last_ok_at: m.now.toISOString() }; GT = s.gtkState || null; FD = M.feed(s.feed.items, s.feed.states, m.now); TX = s.feed.texts; TR = s.todos; T = M.todos(TR, m.now); TS = { ok: true, last_ok_at: m.now.toISOString() }; setFin(s.finance); MM = MM || s.extra.memos; setLoan(s.extra.loans, s.extra.pays); CO = s.extra.corps; return; }
+  if (!LIVE) { const s = window.DASH_SAMPLE(new Date()); m = M.build(s.raw); m.X = M.deposits(s.deposits, m.D, m.now); DS = { ok: true, last_ok_at: m.now.toISOString() }; GT = s.gtkState || null; FD = M.feed(s.feed.items, s.feed.states, m.now); TX = s.feed.texts; TR = s.todos; DU = s.extra.duties; setT(); TS = { ok: true, last_ok_at: m.now.toISOString() }; setFin(s.finance); MM = MM || s.extra.memos; setLoan(s.extra.loans, s.extra.pays); CO = s.extra.corps; return; }
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
   const all = async q => { const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await q().range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; } };
   const one = async q => { const { data, error } = await q; if (error) throw error; return data; };
@@ -118,9 +118,10 @@ async function load() {
   try { MM = await one(sb.from('memos').select('*').order('created_at', { ascending: false }).order('id', { ascending: false })); } catch { MM = null; }
   try { const [rows, pays] = await Promise.all([one(sb.from('loans').select('*')), one(sb.from('loan_pays').select('*').order('paid_on', { ascending: false }))]); setLoan(rows, pays); } catch { setLoan(null); }
   try { CO = await one(sb.from('corps').select('*').order('sort')); } catch { CO = null; }
+  try { [DU, DK] = await Promise.all([one(sb.from('duties').select('*')), one(sb.from('duty_marks').select('*').eq('ym', M.dayKey(m.now).slice(0, 7)))]); DE = false; } catch { DU = []; DK = []; DE = true; }
   // 슬랙 할 일. 끝난 것은 최근 2주만 읽습니다. 읽지 못하면 0건이 아니라 확인 불가로 둡니다.
-  try { const [rows, ts] = await Promise.all([all(() => sb.from('todos').select('*').or('done_at.is.null,done_at.gte.' + new Date(Date.now() - 14 * 864e5).toISOString()).order('id')), one(sb.from('todo_state').select('*'))]); TR = rows; T = M.todos(TR, m.now); TS = ts[0] || null; }
-  catch { T = TR = []; TS = { ok: false, message: '할 일을 불러오지 못함' }; }
+  try { const [rows, ts] = await Promise.all([all(() => sb.from('todos').select('*').or('done_at.is.null,done_at.gte.' + new Date(Date.now() - 14 * 864e5).toISOString()).order('id')), one(sb.from('todo_state').select('*'))]); TR = rows; setT(); TS = ts[0] || null; }
+  catch { TR = []; setT(); TS = { ok: false, message: '할 일을 불러오지 못함' }; }
   // 카페24 상품 Q&A. 표나 권한이 아직 없으면 주문 화면은 그대로 두고 이 칸만 미연결로 둡니다.
   try {
     const [rows, qs] = await Promise.all([all(() => sb.from('inquiries').select('board_no, article_no, reply_status, created_at, product_no, secret, synced_at').order('created_at').order('board_no').order('article_no')), one(sb.rpc('inquiry_status'))]);
@@ -154,24 +155,36 @@ const okBtn = (id, t) => `<button class="ok" data-done="${e(id)}" aria-label="${
 const coverSel = short => `<label class="cover sub" title="추가주문 = 확보 기간과 도착 3주 동안 팔릴 양 - 남은 재고 - 오는 중"><select id="cover" aria-label="확보 기간">${[14, 21, 30, 45].map(n => `<option value="${n}"${n === cover ? ' selected' : ''}>${n}일분</option>`).join('')}</select> ${short ? '확보 기준' : '확보 기준으로 계산'}</label>`;
 // 할 일: 슬랙이 원본. 여기서 누른 완료와 되돌리기는 다음 수집 때 슬랙에도 반영됩니다.
 const SLACK = 'https://app.slack.com/client/T0C6T6JKU77/to-dos';
+// 매달 업무는 슬랙과 따로 두고, 해당 기간에만 맨 위에 붙입니다.
+const setT = () => { T = [...M.duties(DU, DK, m.now), ...M.todos(TR, m.now)]; };
 const todoL = () => T.filter(x => !x.done), todoOld = () => TS?.ok && Date.now() - Date.parse(TS.last_ok_at) > 90 * 6e4;
 const TST = { wait: '대기', doing: '진행중', hold: '보류', done: '완료' };
 const todoWhen = x => !x.due ? '마감일 지정' : x.st === 'done' || x.due > M.dayKey(m.now) ? etaT(x.due) : x.due === M.dayKey(m.now) ? '오늘' : `${dS(x.due)} 지남`;
-const todoScope = () => TS && !TS.ok ? `<small class="scope hot" title="${e(TS.message || '')}">수집 실패${TS.last_ok_at ? `, ${M.fmt(TS.last_ok_at)} 내용` : ''}</small>` : todoOld() ? `<small class="scope">${M.dayKey(TS.last_ok_at) === M.dayKey(m.now) ? M.fmt(TS.last_ok_at).split(' ')[1] : M.fmt(TS.last_ok_at)} 기준</small>` : '';
+const todoScope = () => DE ? '<small class="scope hot">매달 업무를 불러오지 못함</small>' : TS && !TS.ok ? `<small class="scope hot" title="${e(TS.message || '')}">수집 실패${TS.last_ok_at ? `, ${M.fmt(TS.last_ok_at)} 내용` : ''}</small>` : todoOld() ? `<small class="scope">${M.dayKey(TS.last_ok_at) === M.dayKey(m.now) ? M.fmt(TS.last_ok_at).split(' ')[1] : M.fmt(TS.last_ok_at)} 기준</small>` : '';
 // 마감일은 글자를 누르면 달력이 열리고, 상태는 바로 고릅니다. 둘 다 고르는 즉시 저장합니다.
 const CAL = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2.5 4.5a1.5 1.5 0 011.5-1.5h8a1.5 1.5 0 011.5 1.5v7a1.5 1.5 0 01-1.5 1.5H4a1.5 1.5 0 01-1.5-1.5zM2.5 6.5h11M5.5 1.8v2.4M10.5 1.8v2.4"/></svg>';
-const dueBox = (x, full) => `<span class="due ${x.hot ? 'hot' : x.due ? '' : 'sub'}"><span>${x.due || full ? todoWhen(x) : CAL}</span><input type="date" data-due="${e(x.id)}" value="${x.due || ''}" aria-label="${e(x.title)} 마감일" title="${x.due ? '마감일 바꾸기' : '마감일 정하기'}"></span>`;
-const stSel = x => `<select class="sts s-${x.st}" data-sts="${e(x.id)}" aria-label="${e(x.title)} 상태">${Object.entries(TST).map(([k, v]) => `<option value="${k}"${k === x.st ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
+const dueBox = (x, full) => x.duty ? `<span class="due fix${x.hot ? ' hot' : ''}" title="${e(x.when)}">${x.left}</span>` : `<span class="due ${x.hot ? 'hot' : x.due ? '' : 'sub'}"><span>${x.due || full ? todoWhen(x) : CAL}</span><input type="date" data-due="${e(x.id)}" value="${x.due || ''}" aria-label="${e(x.title)} 마감일" title="${x.due ? '마감일 바꾸기' : '마감일 정하기'}"></span>`;
+const stSel = x => `<select class="sts s-${x.st}" data-sts="${e(x.id)}" aria-label="${e(x.title)} 상태">${Object.entries(TST).filter(([k]) => !x.duty || k === 'wait' || k === 'done').map(([k, v]) => `<option value="${k}"${k === x.st ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
 // 저장이 끝난 줄만 화면에 반영합니다. 실패하면 원래 값으로 다시 그립니다.
 async function setTodo(id, fn, args, patch, msg) {
+  const dt = T.find(y => y.id === id && y.duty); if (dt) return setDuty(dt, args.p_done ?? args.p_status === 'done');
   const r = TR.find(y => y.id === id), dlg = $('#dlg'); if (!r) return;
   try { if (LIVE) { const { error } = await sb.rpc(fn, { p_id: id, ...args }); if (error) throw error; } }
   catch (err) { draw(1); if (dlg.open) detail('t' + id); throw err; }
-  Object.assign(r, patch(r)); T = M.todos(TR, m.now);
+  Object.assign(r, patch(r)); setT();
   if (dlg.open && r.done_at) dlg.close();
   draw(1); if (dlg.open) detail('t' + id);
   toast(msg);
   if (r.done_at && 'done_at' in patch(r)) { const b = document.createElement('button'); b.dataset.todo = id; b.dataset.on = ''; b.textContent = '되돌리기'; $('#toast').append(b); }
+}
+async function setDuty(x, on) {
+  const key = { duty_id: x.duty, ym: x.ym }; let mk = { ...key, done_at: new Date().toISOString() };
+  try { if (LIVE) { const { data, error } = on ? await sb.from('duty_marks').upsert(key, { onConflict: 'duty_id,ym', ignoreDuplicates: true }).select() : await sb.from('duty_marks').delete().match(key).select(); if (error) throw error; if (on && data[0]) mk = data[0]; } }
+  catch (err) { draw(1); throw err; }
+  DK = DK.filter(k => !(k.duty_id === x.duty && k.ym === x.ym)); if (on) DK.push(mk);
+  setT(); if ($('#dlg').open) $('#dlg').close(); draw(1);
+  toast(on ? '완료했습니다. 다음 달에 다시 뜹니다.' : '다시 할 일로 옮겼습니다.');
+  if (on) { const b = document.createElement('button'); b.dataset.todo = x.id; b.dataset.on = ''; b.textContent = '되돌리기'; $('#toast').append(b); }
 }
 const markDone = on => r => on ? { done_at: new Date().toISOString(), done_by: 'dash', want: 'done' } : { done_at: null, done_by: null, want: 'open' };
 // 최근 7일 판매가 많은 순. 판매가 없는 상품은 숨기고(all이면 포함), 재고 화면에서 검색하면 나온다.
@@ -397,7 +410,7 @@ china() { const k = m.G.filter(g => g.gtk), h = m.G.filter(g => !g.gtk);
   (LIVE ? why('입고 예정 직접 추가', `<p>GTK를 거치지 않는 물량만 적어 주세요.</p><form id="inc" class="form"><label>상품<input id="inc-name" list="plist" required placeholder="상품명"></label><datalist id="plist">${Object.values(m.P).map(p => `<option value="${e(p.name)}">`).join('')}</datalist><label>수량<input id="inc-qty" type="number" min="1" required></label><label>도착 예정일<input id="inc-eta" type="date"></label><label>메모<input id="inc-note"></label><button class="btn main">추가</button></form>`) : '') +
   why('수집 기준', '<p>매일 09시~19시, 약 2시간마다 GTK 신청내역을 읽습니다. 반품 신청한 수량은 뺍니다.</p><p>출고된 물량은 이지어드민 재고가 실제로 늘면 자동으로 입고 처리됩니다. 확인되지 않으면 여기에 남습니다.</p>'); },
 todo() { const open = todoL(), fin = T.filter(x => x.done).sort((a, b) => new Date(b.done) - new Date(a.done)), by = k => open.filter(x => x.st === k), k = Object.keys(TST).find(y => TST[y] === F.todo), l = (k === 'done' ? fin : k ? by(k) : open).filter(x => hit(x.body));
-  return top_('할 일', '완료는 슬랙에도 반영되고, 마감일과 나머지 상태는 여기에만 저장됩니다', search('할 일 검색')) +
+  return top_('할 일', '슬랙 할 일은 완료하면 슬랙에도 반영됩니다. 매달 업무는 해당 기간에만 맨 위에 뜹니다', search('할 일 검색')) +
   `<div class="head">${tabs('todo', [['전체', open.length], ['대기', by('wait').length], ['진행중', by('doing').length], ['보류', by('hold').length], ['완료', fin.length, '완료 (최근 2주)']])}<a class="btn" href="${SLACK}" target="_blank" rel="noopener">슬랙에서 열기</a></div>` +
   (k === 'done' ? table(['할 일', '마감일', '완료', '상태'], l.map(x => [open_('t' + x.id, x.short), x.due ? etaT(x.due) : num(null), `${M.fmt(x.done)}<small>${x.by === 'dash' ? '대시보드에서' + (x.wait ? ', 슬랙 반영 대기' : '') : '슬랙에서'}</small>`, stSel(x)]), find ? '검색 결과가 없습니다.' : '최근 2주 동안 완료한 할 일이 없습니다.')
     : table(['할 일', '마감일', '상태'], l.map(x => [open_('t' + x.id, x.short), dueBox(x, 1), stSel(x)]), find ? '검색 결과가 없습니다.' : k ? `${F.todo} 상태인 할 일이 없습니다.` : TS?.last_ok_at ? '남은 할 일이 없습니다.' : '아직 슬랙에서 받은 적이 없습니다. 할 일이 없다는 뜻이 아닙니다.')) +
@@ -500,6 +513,8 @@ function detail(id) {
     rows = [...f.list.map(x => [x.key, { html: `<strong class="amt">${x.v == null ? '확인 전' : won(x.v) + '원'}</strong>${x.at ? `<small class="${x.old ? 'hot' : 'sub'}">${M.fmt(x.at)} 확인</small>` : ''}${x.fail ? `<small class="hot">최근 확인 실패: ${e(x.fail)}</small>` : ''}` }]), ...(one ? [] : [['합계', { html: `<strong class="amt">${f.sum == null ? '-' : won(f.sum) + '원'}</strong>${f.sum == null ? '<small class="sub">확인 전인 곳이 있어 더하지 않았습니다</small>' : ''}` }]]),
       ...(key === 'shinhan' && AD?.left != null ? [['결제예정', won(AD.due) + '원'], ...(AD.paid ? [['확인 뒤 결제', won(AD.paid) + '원']] : []), ['결제 뒤', { html: pay_().replace('결제 뒤 ', '') + '원' }]] : [])];
     acts = `<a class="btn" href="#money">자금 화면에서 보기</a>`; }
+  else if (k === 't' && T.find(y => y.id === key)?.duty) { const x = T.find(y => y.id === key); t = x.title; b = x.body === x.title ? '' : x.body; fin = false; foot = `${x.when}에만 할 일 맨 위에 뜹니다. 완료하면 이번 달에는 사라지고 다음 달에 다시 뜹니다. 슬랙과는 관계없습니다.`;
+    rows = [['상태', TST[x.st]], ['기간', `${x.when} (${x.left})`]]; acts = `<button class="btn${x.done ? '' : ' main'}" data-todo="${e(x.id)}" data-on="${x.done ? '' : 1}">${x.done ? '되돌리기' : '완료'}</button>`; }
   else if (k === 't') { const x = T.find(y => y.id === key); if (!x) return; t = x.title; b = x.body === x.title ? '' : x.body; to = '슬랙'; fin = false; foot = '완료하면 여기서 바로 빠지고, 다음 수집 때 슬랙에서도 완료됩니다. 마감일과 나머지 상태는 이 대시보드에만 저장됩니다.';
     rows = [['상태', { html: stSel(x) }], ['마감일', { html: dueBox(x, 1) + (x.due ? '<button class="link" data-nodue="' + e(x.id) + '">지우기</button>' : '') }], ['등록', M.fmt(x.at)], ...(x.done ? [['완료', `${M.fmt(x.done)}, ${x.by === 'dash' ? '대시보드' : '슬랙'}에서`]] : [])];
     acts = `<button class="btn${x.done ? '' : ' main'}" data-todo="${e(x.id)}" data-on="${x.done ? '' : 1}">${x.done ? '되돌리기' : '완료'}</button>` + x.links.map(q => `<a class="btn" href="${e(q.url)}" target="_blank" rel="noopener">${e(q.text || '링크 열기')}</a>`).join('') + `<a class="btn" href="${SLACK}" target="_blank" rel="noopener">슬랙에서 열기</a>`; }
