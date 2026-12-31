@@ -285,7 +285,7 @@ sales() {
 deposit() { const w = m.D.length; return top_('입금확인', `이름이나 금액이 맞지 않아 자동으로 확인되지 않은 입금만 보여 줍니다${DS?.last_ok_at ? `, ${M.fmt(DS.last_ok_at)} 확인` : ''}`) + (depBad() ? `<p class="note hot">${e(depBad())}</p>` : '') +
   table(['주문자', '입금자', '상품', '#구매금액 / 입금액', '확인할 것', '#입금 시각', ''], depRows().map(d => [open_('d' + d.id, d.who), d.kind === 'name' ? `<strong class="hot">${e(d.by)}</strong>` : e(d.by), e(d.names.map(nm).join(', ')), payT(d), `<span class="hot">${e(d.why)}</span>`, M.fmt(d.paid), `<button class="btn" data-done="d${e(d.id)}">처리함</button>`]), depBad() ? '확인된 입금 오류는 없지만 최신 내역이 아닙니다.' : '맞지 않는 입금이 없습니다.') +
   (w ? `<p class="sub">아직 입금하지 않은 무통장 주문은 여기에 나오지 않습니다. <button class="link" data-to="orders" data-v="입금전">주문·배송에서 보기</button></p>` : '') +
-  why('확인 기준', '<p>페이액션이 통장 입금을 주문과 자동으로 맞춥니다. 맞추지 못했다고 알린 입금만 골라 입금 전 주문과 비교합니다.</p><p>이름은 같은데 금액이 다르거나, 금액은 같은데 이름이 다르면 나옵니다. 나눠 입금해 합계가 맞는 경우도 나옵니다. 카페24에서 입금 처리되면 자동으로 사라집니다.</p><p>포인트, 캐시백, 정산금처럼 고객 입금이 아닌 것은 뺍니다. 매일 09시~19시, 30분마다 확인합니다.</p>'); },
+  why('확인 기준', '<p>페이액션이 통장 입금을 주문과 자동으로 맞춥니다. 맞추지 못했다고 알린 입금만 골라 입금 전 주문과 비교합니다.</p><p>이름은 같은데 금액이 다르거나, 금액은 같은데 이름이 다를 때만 나옵니다. 이름과 금액이 모두 맞으면 나오지 않습니다. 카페24에서 입금 처리되면 자동으로 사라집니다.</p><p>포인트, 캐시백, 정산금처럼 고객 입금이 아닌 것은 뺍니다. 매일 09시~19시, 30분마다 확인합니다.</p>'); },
 ask() { return LIVE ? qPage() + chAsk(1) : chAsk(0); },
 orders() { const st = ['입금전', '배송준비', '배송중', '배송완료'], n = k => m.O.filter(o => o.g === k).length;
   const l = m.O.filter(o => (F.orders === '전체' || (F.orders === '발송지연' ? o.late : o.g === F.orders)) && hit(o.oid, o.who, nm(o.p), o.ch));

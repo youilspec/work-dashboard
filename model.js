@@ -85,15 +85,18 @@
     const same = (a, b) => !!a && !!b && (a === b || Math.min(a.length, b.length) >= 5 && (a.startsWith(b) || b.startsWith(a)));
     const L = (rows || []).filter(r => !NOT_BUYER.test(r.name)).map(r => ({ id: r.id, name: r.name, amount: +r.amount, at: r.paid_at, k: nk(r.name), t: Date.parse(r.paid_at) })).sort((a, b) => a.t - b.t);
     const open = (D || []).filter(d => !/가상|icash/i.test(d.method)), after = (r, d) => r.t >= Date.parse(d.at) - 36e5;
-    const mine = open.map(d => L.filter(r => after(r, d) && [d.who, d.dep].some(n => same(nk(n), r.k)))), taken = new Set(mine.flat().map(r => r.id));
+    const mine = open.map(d => L.filter(r => after(r, d) && [d.who, d.dep].some(n => same(nk(n), r.k)))), total = l => l.reduce((s, r) => s + r.amount, 0);
+    // 이름과 금액이 모두 맞는 입금(나눠 낸 합계 포함)은 오류가 아니다. 먼저 짝지어 빼 두어 같은 손님의 다른 주문에 오류로 잡히지 않게 한다.
+    const used = new Set(), ok = new Set(), free = i => mine[i].filter(r => !used.has(r.id)), pair = (i, l) => { l.forEach(r => used.add(r.id)); ok.add(i); };
+    open.forEach((d, i) => { const r = free(i).find(r => r.amount === d.amt); if (r) pair(i, [r]); });
+    open.forEach((d, i) => { const l = free(i); if (!ok.has(i) && l.length && total(l) === d.amt) pair(i, l); });
+    const taken = new Set(mine.flat().map(r => r.id));
     return open.map((d, i) => {
-      let hits = mine[i], why, kind = 'amount', sum = hits.reduce((s, r) => s + r.amount, 0);
-      if (hits.length) {
-        const df = d.amt == null ? null : sum - d.amt;
-        why = df == null ? '구매금액 확인 필요' : df ? `금액이 다름, ${won(Math.abs(df))} ${df < 0 ? '부족' : '초과'}` : hits.length > 1 ? `${hits.length}번에 나눠 입금, 합계는 맞음` : '이름과 금액은 맞지만 자동 확인 안 됨';
-        if (df === 0) kind = 'manual';
-      } else {
-        hits = L.filter(r => !taken.has(r.id) && d.amt != null && r.amount === d.amt && after(r, d));
+      if (ok.has(i) || d.amt == null) return null;
+      let hits = free(i), kind = 'amount', sum = total(hits), why;
+      if (hits.length) why = `금액이 다름, ${won(Math.abs(sum - d.amt))} ${sum < d.amt ? '부족' : '초과'}`;
+      else {
+        hits = L.filter(r => !taken.has(r.id) && r.amount === d.amt && after(r, d));
         if (!hits.length) return null;
         kind = 'name'; sum = d.amt; why = '이름이 다름';
       }
