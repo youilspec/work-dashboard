@@ -240,3 +240,15 @@ Deno.test('대출금: 연 12% 단리, 원금이 준 날부터 남은 원금으�
   // 한국 시각으로 날짜가 바뀌면 하루치가 늘어난다
   assertEquals(M.loans([r('a', '가', '2025-12-30', 10000000)], new Date('2026-12-30T15:00:00Z')).sum.due, 1203288);
 });
+
+Deno.test('매달 업무는 정한 기간에만 뜨고 완료는 그 달에만 남는다', () => {
+  const rows = [{ id: 'a', title: '가', from_day: 25, to_day: 31 }, { id: 'b', title: '나', from_day: 15, to_day: 15 }];
+  const run = (t: string, marks: unknown[] = []) => DashModel.duties(rows, marks, new Date(t)).map((x: { duty: string; left: string; hot: boolean; st: string }) => [x.duty, x.left, x.hot, x.st]);
+  assertEquals(run('2027-01-24T23:59:00+09:00'), []);
+  assertEquals(run('2027-01-25T00:00:00+09:00'), [['a', '31일까지', false, 'wait']]);
+  assertEquals(run('2027-02-28T09:00:00+09:00'), [['a', '오늘까지', true, 'wait']]);
+  assertEquals(run('2027-01-15T09:00:00+09:00'), [['b', '오늘', true, 'wait']]);
+  assertEquals(run('2027-01-16T00:00:00+09:00'), []);
+  assertEquals(run('2027-02-28T09:00:00+09:00', [{ duty_id: 'a', ym: '2027-02', done_at: '2027-02-26T00:00:00Z' }]), [['a', '오늘까지', false, 'done']]);
+  assertEquals(run('2027-03-25T09:00:00+09:00', [{ duty_id: 'a', ym: '2027-02', done_at: '2027-02-26T00:00:00Z' }]), [['a', '31일까지', false, 'wait']]);
+});
