@@ -1,14 +1,16 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>업무 대시보드</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#111210">
 <meta name="robots" content="noindex,nofollow">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard-dynamic-subset.min.css">
 <style>
-/* 색의 뜻: 검정 = 지금 값이나 확정, 흰색·빗금 = 예정, 빨강 = 확인 필요, 초록 = 늘어남. 그 밖의 색은 쓰지 않습니다. */
-:root{color-scheme:light dark;--page:light-dark(#e3e5de,#111210);--bg:light-dark(#f2f4f1,#1c1d1b);--rail:light-dark(#f7f8f6,#1c1d1b);--soft:light-dark(#fbfcfa,#282a27);--ink:light-dark(#0c0d0b,#f0f1ee);--sub:light-dark(#5c6059,#a3a79f);--line:light-dark(#dfe2dc,#32342f);--bar:light-dark(#6a6d68,#6b6f68);--mid:light-dark(#c3c7bf,#4a4d47);--hot:light-dark(#c02d17,#ff8069);--hot-bg:light-dark(#fbe3dd,#45241d);--up:light-dark(#1d6b3f,#8fdcae);--shade:none;
+/* 색의 뜻: 늘 어두운 화면입니다. 흰색 = 지금 값이나 확정, 회색·빗금 = 예정, 네온 라임 = 확인 필요. 그 밖의 색은 쓰지 않습니다. */
+:root{color-scheme:light dark;--page:light-dark(#e3e5de,#111210);--bg:light-dark(#f2f4f1,#1c1d1b);--rail:light-dark(#f7f8f6,#1c1d1b);--soft:light-dark(#fbfcfa,#282a27);--ink:light-dark(#0c0d0b,#f0f1ee);--sub:light-dark(#5c6059,#a3a79f);--line:light-dark(#dfe2dc,#32342f);--bar:light-dark(#6a6d68,#6b6f68);--mid:light-dark(#c3c7bf,#4a4d47);--hot:light-dark(#4d6b00,#c8ff00);--hot-bg:light-dark(#e9f7bd,#2d3a08);--up:var(--ink);--shade:none;
 --hatch:repeating-linear-gradient(135deg,light-dark(#7b7f78,#a3a79f) 0 1.5px,light-dark(#daddd6,#3a3d37) 1.5px 5px)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -40,10 +42,10 @@ nav time{flex:none;display:flex;gap:8px;align-items:center;font-size:13px;color:
 .ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--rail);box-shadow:var(--shade);color:var(--ink);flex:none}.ic:hover{background:var(--ink);color:var(--bg)}
 main{padding:8px 0 48px}
 
-#sync-alert{display:flex;align-items:center;gap:12px;padding:14px 18px;margin-top:6px;border-radius:20px;background:var(--hot-bg);color:light-dark(#7f2314,#ffcabf)}
+#sync-alert{display:flex;align-items:center;gap:12px;padding:14px 18px;margin-top:6px;border-radius:20px;background:var(--hot-bg);color:light-dark(#3a5000,#e6ff94)}
 #sync-alert strong{display:block;font-size:16px;line-height:1.4}#sync-alert p{font-size:14px;margin-top:3px}#sync-alert small{display:block;color:inherit;margin-top:3px}
 #sync-alert a{flex:none;margin-left:auto;border:1px solid currentColor;border-radius:20px;text-decoration:none;font-size:14px;padding:7px 14px;font-weight:600;color:inherit}
-#sync-alert .mark{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--hot);color:light-dark(#fff,#1d1e20);font-weight:700}
+#sync-alert .mark{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--hot);color:light-dark(#fff,#12160a);font-weight:700}
 
 /* 카드 공통 */
 .card{background:var(--bg);border-radius:14px;padding:14px 16px 12px;margin:0;box-shadow:var(--shade)}
@@ -253,9 +255,9 @@ dialog{zoom:var(--z,1);height:calc(100dvh/var(--z,1) - 24px)}
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="model.js?v=note-6"></script>
-<script src="sample.js?v=note-6"></script>
+<script src="model.js?v=note-7"></script>
+<script src="sample.js?v=note-7"></script>
 <script>if(window.DASH_CONFIG&&DASH_CONFIG.supabaseUrl)document.write('<script src="vendor/supabase.js"><\/script>')</script>
-<script src="app.js?v=note-6"></script>
+<script src="app.js?v=note-7"></script>
 </body>
 </html>
