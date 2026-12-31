@@ -26,7 +26,7 @@
 ### 1. Supabase 프로젝트
 
 1. supabase.com에서 프로젝트를 만듭니다 (지역은 Seoul).
-2. SQL Editor에 `supabase/migrations/0001_init.sql` 내용을 붙여 넣고 실행합니다. 이어서 `0005_amount_due.sql`을 실행하고, 중국 구매 자동 수집을 쓰면 `0004_gtk.sql`, 슬랙 할 일을 쓰면 `0006_todos.sql`과 `0007_todo_status.sql`도 실행합니다.
+2. SQL Editor에 `supabase/migrations/0001_init.sql` 내용을 붙여 넣고 실행합니다. 이어서 `0005_amount_due.sql`을 실행하고, 중국 구매 자동 수집을 쓰면 `0004_gtk.sql`, 슬랙 할 일을 쓰면 `0006_todos.sql`과 `0007_todo_status.sql`도 실행합니다. 메모, 대출금, 법인 정보 영역은 `0010_memo_loan_corp.sql`을 실행한 뒤 실제 자료를 데이터베이스에만 직접 넣습니다.
 3. Authentication > Users에서 본인 계정을 만들고, Authentication 설정에서 새 가입(sign up)을 끕니다.
 4. SQL Editor에서 볼 수 있는 사람을 등록합니다: `insert into app_users values ('본인 이메일');`
 

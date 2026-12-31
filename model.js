@@ -316,6 +316,7 @@
       let l = out.find(y => y.who === r.lender); if (!l) out.push(l = { who: r.lender, list: [], left: 0, due: 0, day: 0, unsure: '' });
       l.list.push(x); l.left += x.left; l.due += x.due; l.day += x.day; if (open && r.unsure) l.unsure = r.unsure;
     }
+    out.sort((a, b) => !!a.unsure - !!b.unsure || b.left - a.left);
     const add = l => l.reduce((t, x) => ({ left: t.left + x.left, due: t.due + x.due, day: t.day + x.day }), { left: 0, due: 0, day: 0 });
     return { today, list: out, sum: add(out.filter(l => !l.unsure)), ask: add(out.filter(l => l.unsure)) };   // 확인이 필요한 사람은 합계에 섞지 않는다
   }
